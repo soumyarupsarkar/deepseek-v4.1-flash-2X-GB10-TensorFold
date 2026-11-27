@@ -6,7 +6,11 @@ The profile configures a shared **8,650,752-token logical KV pool**, **32 active
 
 KV buffers, weights, attention scratch, drafter workspace, RDMA buffers, retained checkpoints, graph executables and host allocations all consume the two GB10s' unified memory. Logical pool tokens do not describe total resident bytes or populated history. Use the selected image's measurements and the host counters together.
 
-The profile asks the engine to leave 2.5 GiB of host reserve and the paired monitor uses a 2 GiB `MemAvailable` floor. This reserve is an allocation budget, not RAM protected from unrelated processes. Startup additionally requires 112 GiB available before model loading. Do not lower the floor simply to hide a failure.
+The profile asks the engine to leave 2.5 GiB for the host. Startup requires 112 GiB available before model loading and 2 GiB while waiting for both ranks to become ready.
+
+During serving, the watchdog normally counts a reading below 2 GiB of Linux `MemAvailable` as a failure. Long text turns can move hundreds of MiB into the kernel's per-CPU lists of free pages. The watchdog records those lists from `/proc/zoneinfo` on each host. [Linux page allocator](https://docs.kernel.org/mm/physical_memory.html)
+
+A host can spend up to 20 seconds below 2 GiB if raw availability stays at or above 1.5 GiB, measured per-CPU free pages cover the entire shortfall, both 10-second memory-pressure averages are zero, the host OOM-kill count matches the last healthy memory sample, and the rank's cgroup reports zero OOM events and kills. The monitor continues checking both ranks, the API and scheduler progress during this interval. It records the decision and elapsed time in `floor_check`. A failed condition or an expired interval resumes normal failure counting until raw availability recovers. Two consecutive failed checks stop the pair. Missing evidence or a low first sample uses the same failure path.
 
 The DRM allocator reserves 1,792 MiB of display memory and places eligible whole KV tensors there with alignment. Hot scratch and other tensors use the ordinary CUDA allocator. The controller journals the current-boot display/module changes before making them and restores them on stop. No inference service is enabled at boot.
 

@@ -10,6 +10,41 @@ MAX_BYTES = 4*2**20
 BACKUPS = 7
 
 
+class HostMemoryFloor:
+    """Allow a bounded recovery interval for observed per-CPU free pages on one host."""
+
+    def __init__(self, floor_bytes):
+        self.floor = floor_bytes
+        self.hard_floor = floor_bytes - min(floor_bytes // 4, 512 * 2**20)
+        self.below_since = None
+        self.healthy_oom_kills = None
+        self.grace = False
+
+    def crossed(self, sample, observed_at):
+        available = sample['meminfo']['MemAvailable']
+        oom_kills = sample.get('vmstat', {}).get('oom_kill')
+        if available >= self.floor:
+            self.below_since = None
+            self.healthy_oom_kills = oom_kills
+            self.grace = True
+            return False
+
+        if self.below_since is None:
+            self.below_since = observed_at
+        elapsed = observed_at - self.below_since
+        pressure = sample.get('pressure', {})
+        events = sample.get('cgroup', {}).get('memory.events', {})
+        # Once a sample fails, keep counting failures until raw availability recovers.
+        self.grace = (self.grace and available >= self.hard_floor and elapsed < 20
+                      and sample.get('per_cpu_free_bytes', 0) >= self.floor - available
+                      and all(pressure.get(k, {}).get('avg10') == 0 for k in ('some', 'full'))
+                      and oom_kills is not None and oom_kills == self.healthy_oom_kills
+                      and events.get('oom') == 0 and events.get('oom_kill') == 0)
+        sample['floor_check'] = dict(grace=self.grace, seconds_below=round(elapsed, 3),
+                                     hard_floor_bytes=self.hard_floor)
+        return not self.grace
+
+
 def host_sample(pair, host, pid, *, floor_bytes, detail=False):
     args = ['sudo', '-n', 'python3', '-B', '-', '--pid', str(pid),
             '--warning-bytes', str(floor_bytes+2**30)]
