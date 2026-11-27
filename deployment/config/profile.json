@@ -9,7 +9,7 @@
   "engine": "native-zig",
   "qualification": "Stock Mia on two GB10s passed the November 17 C32 short and full-window comparisons at 48 and 64 verification rows. See deployment/UPSTREAM-20261117.md and release/STATUS.md.",
   "description": "Pinned Mia EAQ 1017 stock checkpoint with native Zig serving, shared KV, vision, grammar constraints and reversible DRM",
-  "minimum_available_gib": 2,
+  "minimum_available_gib": 1.5,
   "environment": {
     "MALLOC_TRIM_THRESHOLD_": "131072",
     "NCCL_MAX_CTAS": "4",

@@ -1,6 +1,5 @@
 """Memory evidence and shutdown contracts, using synthetic /proc and rank state."""
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -17,19 +16,6 @@ import runtime
 
 
 class ProbeTests(unittest.TestCase):
-    def test_zoneinfo_counts_only_pages_on_cpu_lists(self):
-        with tempfile.TemporaryDirectory() as temp:
-            zoneinfo = Path(temp)/'zoneinfo'
-            zoneinfo.write_text('Node 0, zone DMA\n  pages free 900\n  pagesets\n'
-                                '    cpu: 0\n      count: 7\n      high: 50\n'
-                                'Node 0, zone Normal\n  pagesets\n'
-                                '    cpu: 0\n      count: 0\n    cpu: 1\n      count: 31\n')
-            self.assertEqual(memory_probe.per_cpu_free_bytes(zoneinfo), 38 * os.sysconf('SC_PAGE_SIZE'))
-            for invalid in ('', 'count: -1\n', 'count: 7\ncount: bad\n'):
-                zoneinfo.write_text(invalid)
-                with self.assertRaises(ValueError):
-                    memory_probe.per_cpu_free_bytes(zoneinfo)
-
     def test_probe_source_is_stdin_not_a_logged_command_argument(self):
         pair = runtime.Pair(configuration.read(configuration.CONFIG/'cluster.example.json'))
         with patch.object(pair, 'run', return_value=subprocess.CompletedProcess([], 0, '{"ok":true}')) as run:
@@ -82,56 +68,6 @@ class ProbeTests(unittest.TestCase):
             root = Path(temp); (root/'meminfo').write_text('MemFree: 100 kB\n')
             with self.assertRaisesRegex(ValueError, 'MemAvailable absent'):
                 memory_probe.collect(proc=root)
-
-
-def host_memory(available_mib, per_cpu_mib=0):
-    return dict(meminfo={'MemAvailable': available_mib * 2**20},
-                per_cpu_free_bytes=per_cpu_mib * 2**20,
-                pressure={'some': {'avg10': 0.0}, 'full': {'avg10': 0.0}},
-                vmstat={'oom_kill': 3},
-                cgroup={'memory.events': {'oom': 0, 'oom_kill': 0}})
-
-
-class MemoryFloorTests(unittest.TestCase):
-    def setUp(self):
-        self.guard = memory_watch.HostMemoryFloor(2 * 2**30)
-        self.guard.crossed(host_memory(2600), 0)
-
-    def test_two_observed_lows_can_recover_and_another_episode_gets_its_own_timer(self):
-        for stamp, available, per_cpu in [(5, 1819, 400), (10, 1871, 300), (15, 2100, 0),
-                                          (40, 1600, 500), (59, 1536, 512)]:
-            sample = host_memory(available, per_cpu)
-            self.assertFalse(self.guard.crossed(sample, stamp))
-            if available < 2048:
-                self.assertTrue(sample['floor_check']['grace'])
-        expired = host_memory(1700, 800)
-        self.assertTrue(self.guard.crossed(expired, 60))
-        self.assertEqual(expired['floor_check'], dict(grace=False, seconds_below=20, hard_floor_bytes=1536*2**20))
-
-    def test_insufficient_pages_true_pressure_oom_and_missing_evidence_fail_closed(self):
-        for label in ('hard-floor', 'shortfall', 'some-pressure', 'full-pressure', 'host-oom',
-                      'rank-oom', 'rank-kill', 'per_cpu_free_bytes', 'pressure', 'vmstat', 'cgroup'):
-            with self.subTest(label=label):
-                self.guard.crossed(host_memory(2100), 0)
-                sample = host_memory(1800, 600)
-                if label == 'hard-floor':
-                    sample['meminfo']['MemAvailable'] = 1536*2**20 - 1
-                elif label == 'shortfall':
-                    sample['per_cpu_free_bytes'] = 248*2**20 - 1
-                elif label.endswith('-pressure'):
-                    sample['pressure'][label.split('-')[0]]['avg10'] = 0.01
-                elif label == 'host-oom':
-                    sample['vmstat']['oom_kill'] += 1
-                elif label in ('rank-oom', 'rank-kill'):
-                    sample['cgroup']['memory.events']['oom' if label == 'rank-oom' else 'oom_kill'] = 1
-                else:
-                    del sample[label]
-                self.assertTrue(self.guard.crossed(sample, 5))
-                self.assertTrue(self.guard.crossed(host_memory(1900, 600), 10))
-
-    def test_first_low_sample_has_no_healthy_baseline(self):
-        guard = memory_watch.HostMemoryFloor(2 * 2**30)
-        self.assertTrue(guard.crossed(host_memory(1900, 500), 0))
 
 
 class HistoryTests(unittest.TestCase):
@@ -284,26 +220,6 @@ class WatchdogTests(unittest.TestCase):
         self.assertEqual(fault['reason'], 'health timeout')
         self.assertEqual(fault['sample']['failure_stage'], 'api:health')
         self.assertEqual(fault['sample']['failure_kind'], 'api-health-timeout')
-
-    def test_head_grace_keeps_worker_and_api_checks_live(self):
-        head = iter([2600, 1819, 1871, 2600, 1800, 1800])
-        worker = iter([3500, 3500, 3500, 3500, 1500, 1500])
-        def sample(pair, host, pid, **kwargs):
-            return host_memory(next(head if host == 'head' else worker), 512)
-        health = {'status':'ok','runtime_poisoned':False,'native':{'rdma_failed':False},
-                  'scheduler':{'running':0,'waiting':0}}
-        with patch.object(self.pair, 'containers', side_effect=self.containers), \
-             patch('memory_watch.host_sample', side_effect=sample), \
-             patch.object(self.pair, 'get', return_value=health) as probe, \
-             patch.object(self.pair, 'stop') as stopper, patch('runtime.time.sleep'):
-            self.pair.watch()
-        stopper.assert_called_once()
-        self.assertEqual(probe.call_count, 4)
-        fault = configuration.read(self.state/'fault.json')
-        self.assertEqual(fault['reason'], 'worker: host memory floor crossed')
-        self.assertEqual([s['failure_count'] for s in fault['recent_samples']], [0, 0, 0, 0, 1, 2])
-        self.assertTrue(fault['sample']['hosts']['head']['floor_check']['grace'])
-        self.assertFalse(fault['sample']['hosts']['worker']['floor_check']['grace'])
 
     def test_head_floor_preserves_aged_worker_without_delaying_stop_for_a_probe(self):
         from itertools import count

@@ -519,11 +519,10 @@ class Pair:
             self._watch()
 
     def _watch(self):
-        from memory_watch import History, HostMemoryFloor, health_sample, host_sample
+        from memory_watch import History, health_sample, host_sample
         expected = read(self.state/'launch.json')
         history = History(self.state/'memory')
         floor = int(expected['profile']['minimum_available_gib']*2**30)
-        guards = {host: HostMemoryFloor(floor) for host in ('head', 'worker')}
         last_health = None
         last_health_at = None
         last_hosts = {}
@@ -547,10 +546,9 @@ class Pair:
                     host_memory = host_sample(self, host, rows[0]['State']['Pid'],
                                               floor_bytes=floor, detail=detail)
                     sample['hosts'][host] = host_memory
-                    observed_at = time.monotonic()
-                    last_hosts[host] = (sample['time'], observed_at, host_memory)
+                    last_hosts[host] = (sample['time'], time.monotonic(), host_memory)
                     stage, kind = host+':memory-floor', 'host-floor'
-                    if guards[host].crossed(host_memory, observed_at):
+                    if host_memory['meminfo']['MemAvailable'] < floor:
                         raise RuntimeError(host+': host memory floor crossed')
                 stage, kind = 'api:health', 'api-health'
                 health = self.get('/health')

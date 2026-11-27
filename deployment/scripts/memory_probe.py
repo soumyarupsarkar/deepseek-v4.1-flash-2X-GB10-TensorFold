@@ -75,24 +75,6 @@ def pressure(path):
     return result
 
 
-def per_cpu_free_bytes(path):
-    """Sum the counts of free pages on each CPU's lists across all zones."""
-    pages = 0
-    found = False
-    with path.open() as stream:
-        for line in stream:
-            fields = line.split()
-            if fields[:1] != ['count:']:
-                continue
-            if len(fields) != 2 or not fields[1].isdecimal():
-                raise ValueError('Invalid per-CPU page count')
-            pages += int(fields[1])
-            found = True
-    if not found:
-        raise ValueError('No per-CPU page counts')
-    return pages * os.sysconf('SC_PAGE_SIZE')
-
-
 def collect(init_pid=0, *, detail=False, warning_bytes=3*2**30,
             proc=Path('/proc'), cgroups=Path('/sys/fs/cgroup')):
     started = time.monotonic()
@@ -102,10 +84,6 @@ def collect(init_pid=0, *, detail=False, warning_bytes=3*2**30,
     result = dict(meminfo={k: mem[k] for k in MEM_FIELDS if k in mem},
                   rank_init_pid=init_pid, errors=[])
     detail = detail or mem['MemAvailable'] < warning_bytes
-    try:
-        result['per_cpu_free_bytes'] = per_cpu_free_bytes(proc/'zoneinfo')
-    except (OSError, ValueError):
-        result['errors'].append('per_cpu_pages_unavailable')
     try:
         result['pressure'] = pressure(proc/'pressure/memory')
     except (OSError, ValueError):

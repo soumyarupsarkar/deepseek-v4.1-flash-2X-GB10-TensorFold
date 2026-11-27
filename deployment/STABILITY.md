@@ -18,8 +18,8 @@ minutes without inference. Compare these matched intervals, including actual
 retained-state counts, snapshot bytes and graph occupancy; ordinary busy/idle
 memory differences alone do not establish a leak.
 
-The existing paired watchdog continues enforcing its 2 GiB available-memory
-floor and health/progress checks. A bounded per-run file copies its numeric host
+The paired watchdog enforces the [serving profile's memory floor](MEMORY.md#resident-memory-and-host-reserve)
+and checks rank health and progress. A bounded per-run file copies its numeric host
 samples approximately every ten seconds, including rank RSS, anonymous/file
 memory, swap, pressure and OOM counters. Quiet endpoints also take detailed
 process-memory samples. Raw prompts and response text are not stored by this
