@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tarfile
 
-from configuration import CONFIG, SOURCE, STATE, BASE_IMAGE, load, profile, launch_args, read, source_revision
+from configuration import CONFIG, SOURCE, LOCAL_CONFIG, BASE_IMAGE, load, profile, launch_args, read, source_revision
 from runtime import Pair, atomic, now
 
 def plan(config, weight_variant='stock', *, round_rows=None):
@@ -85,7 +85,7 @@ def check_host(pair):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--config',type=Path,default=SOURCE/'deployment/local.json')
+    parser.add_argument('--config',type=Path,default=LOCAL_CONFIG)
     parser.add_argument('action',choices=('plan','init','doctor','fetch','fetch-kit','replicate-kit','prepare','reuse','reuse-prepared','replicate','verify','build',
                                          'precompile','setup-keys','start','switch','stop','status','check-host','watch'))
     parser.add_argument('--variant',choices=('stock','keys'),help='Weight set for plan/start/switch; start remembers the last successful choice')

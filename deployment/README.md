@@ -30,8 +30,10 @@ avoiding a second 203 GB copy. The pinned native kit adds approximately 0.67 GB 
 ## Configure and record the baseline
 
 ```bash
-cp deployment/config/cluster.example.json deployment/local.json
-# Edit this file before init.
+ops_dir="$(pwd -P)-ops"
+install -d -m 700 "$ops_dir"
+test -e "$ops_dir/local.json" || cp deployment/config/cluster.example.json "$ops_dir/local.json"
+# Edit "$ops_dir/local.json" before init.
 python3 cluster plan
 python3 cluster doctor
 python3 cluster init
@@ -45,9 +47,9 @@ new build. A LAN bind additionally requires
 
 `plan` performs no host actions. `doctor` reads host/network state. `init`
 creates an installation UUID, captures both host baselines and pins the local
-configuration. Later configuration drift is refused. Preserve the ignored
-`deployment/local.json` and the complete `deployment/.local/` directory; Git
-alone does not back up recovery state.
+configuration. Keep `local.json` and the complete `.local/` together in the
+sibling `<checkout>-ops/` directory. Existing in-tree installations use
+`deployment/` for both.
 
 ## Acquire verified inputs
 
@@ -172,11 +174,12 @@ models, prepared/kernel caches, images and source. `check-host` compares the
 host baseline, including rail addresses and MTUs, without overwriting unexpected
 differences. Keep all recovery state until restoration succeeds.
 
-If local configuration changed, use its saved original copy:
+If local configuration changed, use its saved original copy. For an in-tree installation, set `ops_dir=deployment`.
 
 ```bash
-python3 cluster --config deployment/.local/installed.json stop
-python3 cluster --config deployment/.local/installed.json check-host
+ops_dir="$(pwd -P)-ops"
+python3 cluster --config "$ops_dir/.local/installed.json" stop
+python3 cluster --config "$ops_dir/.local/installed.json" check-host
 ```
 
 If a worker is unavailable, bring it back and retry with the same journals.

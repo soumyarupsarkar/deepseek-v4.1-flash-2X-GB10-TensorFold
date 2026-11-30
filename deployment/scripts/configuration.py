@@ -1,4 +1,4 @@
-"""Validate installation-specific settings; importing this module does no I/O."""
+"""Locate the private installation and validate its settings."""
 import hashlib
 import ipaddress
 import json
@@ -8,7 +8,22 @@ from pathlib import Path, PurePosixPath
 
 SOURCE = Path(__file__).resolve().parents[2]
 CONFIG = SOURCE / 'deployment/config'
-STATE = SOURCE / 'deployment/.local'
+
+
+def operations_directory(source):
+    """Existing in-tree installations retain their own configuration and journals."""
+    private = source.with_name(source.name + '-ops')
+    legacy = source / 'deployment'
+    if (legacy / 'local.json').exists() or (legacy / '.local/ownership.json').exists():
+        if (private / 'local.json').exists() or (private / '.local/ownership.json').exists():
+            raise ValueError(f'Conflicting installations in {legacy} and {private}')
+        return legacy
+    return private
+
+
+OPERATIONS = operations_directory(SOURCE)
+LOCAL_CONFIG = OPERATIONS / 'local.json'
+STATE = OPERATIONS / '.local'
 LABEL = 'org.deepseek-spark.deployment'
 ROLE = 'org.deepseek-spark.role'
 MODEL = 'DeepSeek-V4.1-Flash-1017'

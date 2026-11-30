@@ -9,17 +9,18 @@ python3 cluster stop
 python3 cluster check-host
 ```
 
-Keep the checkout and **all of `deployment/.local/`** until restoration passes. The state contains the installation UUID, pinned configuration, baseline, current-boot display journals, image IDs and stop receipts. Each installation must have its own data roots and state; never copy an ownership marker to adopt another deployment's files.
+Keep the checkout and its private operations directory until restoration passes. The operations directory holds `local.json` and the complete `.local/` state, including the installation UUID, pinned configuration, baselines, display journals, image IDs and stop records. Each installation has its own data roots and ownership records.
 
 Stop checks exact ownership, attempts both rank cleanups even if one operation fails, saves logs, removes those containers, and attempts display restoration on both hosts. It retains models, prepared/kernel caches and image layers. No global Docker prune, recursive model deletion, host package uninstall or network rollback is performed.
 
 ## Interrupted start or changed local configuration
 
-Re-run stop using the original saved configuration:
+Re-run stop using the saved configuration. For an older in-tree installation, set `ops_dir=deployment`.
 
 ```bash
-python3 cluster --config deployment/.local/installed.json stop
-python3 cluster --config deployment/.local/installed.json check-host
+ops_dir="$(pwd -P)-ops"
+python3 cluster --config "$ops_dir/.local/installed.json" stop
+python3 cluster --config "$ops_dir/.local/installed.json" check-host
 ```
 
 A display journal is saved before the first display/module change. An unresolved restoration keeps that journal active and the command fails. If the worker is unreachable, bring it back and retry with the same state; do not erase the journal to make an error disappear. Unexpected container ownership or a conflicting transient service is refused.

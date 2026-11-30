@@ -8,7 +8,7 @@ import time
 
 SOURCE=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(SOURCE/'deployment/scripts'))
-from configuration import load, read, profile
+from configuration import LOCAL_CONFIG, load, read, profile
 from runtime import Pair, atomic, now
 from cli import check_host
 from engine_health import ready, busy
@@ -18,7 +18,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('test',choices=('interrupted-start','worker-failure'))
     parser.add_argument('--record',required=True)
-    parser.add_argument('--config',type=Path,default=SOURCE/'deployment/local.json')
+    parser.add_argument('--config',type=Path,default=LOCAL_CONFIG)
     args=parser.parse_args()
     if not args.record.replace('-','').isalnum():raise ValueError('Use a simple receipt name')
     pair=Pair(load(args.config));pair.ownership()

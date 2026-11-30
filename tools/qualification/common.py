@@ -9,10 +9,10 @@ import sys
 
 SOURCE=Path(__file__).resolve().parents[2]
 sys.path.insert(1,str(SOURCE/'deployment/scripts'))
-from configuration import load, read, STATE
+from configuration import LOCAL_CONFIG, load, read, STATE
 from runtime import Pair, atomic, now
 
-CONFIG_PATH=Path(os.environ.get('DEEPSEEK_CLUSTER_CONFIG',SOURCE/'deployment/local.json'))
+CONFIG_PATH=Path(os.environ.get('DEEPSEEK_CLUSTER_CONFIG',LOCAL_CONFIG))
 PAIR=Pair(load(CONFIG_PATH))
 ROOT=STATE/'qualification'
 bind=PAIR.config['api']['bind']

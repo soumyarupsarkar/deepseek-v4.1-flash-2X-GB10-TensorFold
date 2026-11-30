@@ -76,8 +76,10 @@ Host CUDA development packages, host NCCL and host Zig are unnecessary: build an
 ### Configure and capture the baseline
 
 ```bash
-cp deployment/config/cluster.example.json deployment/local.json
-# Edit the file for your pair before init.
+ops_dir="$(pwd -P)-ops"
+install -d -m 700 "$ops_dir"
+test -e "$ops_dir/local.json" || cp deployment/config/cluster.example.json "$ops_dir/local.json"
+# Edit "$ops_dir/local.json" for your pair before init.
 python3 cluster plan
 python3 cluster doctor
 python3 cluster init
@@ -85,7 +87,7 @@ python3 cluster init
 
 Set the worker SSH target, each host's data root and rail names/addresses, API bind/port and rendezvous port. Set `allow_temporary_drm=true` after reviewing [rollback](#rollback). The API defaults to loopback; choosing a LAN bind also requires `api.allow_unauthenticated_lan=true`. There is no API authentication.
 
-`plan` has no host side effects. `doctor` reads host and network state. `init` creates installation ownership and captures both host baselines. Preserve the ignored `deployment/local.json` and the complete `deployment/.local/` directory. Later configuration drift is refused.
+`plan` previews the configuration. `doctor` reads host and network state. `init` records ownership and both host baselines. Run `cluster` from the Git checkout. Back up `local.json` and the complete `.local/` in its sibling `<checkout>-ops/` directory. Earlier installations with in-tree configuration or ownership records continue using `deployment/`.
 
 ### Acquire and verify assets
 
@@ -161,13 +163,14 @@ python3 cluster stop
 python3 cluster check-host
 ```
 
-Stop removes this installation's serving containers and restores its journaled host state. It retains downloaded assets, caches, source, images and receipts. Keep every file in `deployment/.local/` until restoration succeeds; Git does not back up this ignored state.
+Stop removes this installation's serving containers and restores its journaled host state. It retains downloaded assets, caches, source, images and receipts. Keep the private operations directory through restoration.
 
-If the configuration changed, use the saved original:
+If the configuration changed, use the saved original. For an older in-tree installation, set `ops_dir=deployment` instead.
 
 ```bash
-python3 cluster --config deployment/.local/installed.json stop
-python3 cluster --config deployment/.local/installed.json check-host
+ops_dir="$(pwd -P)-ops"
+python3 cluster --config "$ops_dir/.local/installed.json" stop
+python3 cluster --config "$ops_dir/.local/installed.json" check-host
 ```
 
 If a host is unreachable, recover it and retry with the same journals. After a reboot, the controller compares state without imposing stale current-boot settings. Preserve failed restoration evidence. [Full rollback](deployment/ROLLBACK.md), [Mia migration rollback](deployment/MIA-1017.md#restore-the-previous-deployment), [earlier 1017 checkpoint rollback](deployment/CHECKPOINT-1017.md#restore-the-previous-deployment) and [Python migration rollback](deployment/MIGRATION-ROLLBACK.md) cover returning to retained installations. Never overwrite current recovery journals with backup copies.
@@ -231,7 +234,7 @@ and deep-context results, all repetitions, capacity checks and remaining limits.
 
 ## Development
 
-Use separate development and pinned serving checkouts. Keep the active checkout at its recorded path. Update it only after stopping and verifying host restoration, preserving the old source, image, configuration, journals and assets.
+The main checkout can serve its clean, image-matched commit. Use temporary worktrees for experiments. Before updating the serving checkout, stop the pair, verify host restoration, and preserve the previous source, image, configuration, journals and assets.
 
 Portable checks need Python's standard library and do not contact either host:
 

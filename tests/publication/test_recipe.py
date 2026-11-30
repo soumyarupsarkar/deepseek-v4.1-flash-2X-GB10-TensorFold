@@ -25,6 +25,26 @@ def example():
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_operations_directory_follows_ownership_across_configuration_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'recipe'
+            legacy = source / 'deployment'
+            private = Path(tmp) / 'recipe-ops'
+            (legacy / '.local').mkdir(parents=True)
+            self.assertEqual(cfg.operations_directory(source), private)
+            (legacy / 'local.json').touch()
+            self.assertEqual(cfg.operations_directory(source), legacy)
+            (legacy / '.local/ownership.json').touch()
+            (legacy / 'local.json').unlink()
+            self.assertEqual(cfg.operations_directory(source), legacy)
+            private.mkdir()
+            (private / 'local.json').touch()
+            with self.assertRaisesRegex(ValueError, 'Conflicting installations'):
+                cfg.operations_directory(source)
+            (legacy / '.local/ownership.json').unlink()
+            self.assertEqual(cfg.operations_directory(source), private)
+            self.assertEqual(cfg.operations_directory(Path(tmp) / 'candidate'), Path(tmp) / 'candidate-ops')
+
     def test_example_plan_has_no_external_side_effects(self):
         with patch('subprocess.run',side_effect=AssertionError('external command')), \
              patch('urllib.request.urlopen',side_effect=AssertionError('network')):
