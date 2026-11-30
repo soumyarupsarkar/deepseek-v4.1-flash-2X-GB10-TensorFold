@@ -25,13 +25,26 @@ def example():
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_default_operations_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'recipe'
+            local = source / 'deployment/local'
+            self.assertEqual(cfg.operations_directory(source), local)
+            self.assertFalse(local.exists())
+            (local / '.local').mkdir(parents=True)
+            (local / '.local/ownership.json').touch()
+            self.assertEqual(cfg.operations_directory(source), local)
+            (source / 'deployment/local.json').touch()
+            with self.assertRaisesRegex(ValueError, 'Conflicting installations'):
+                cfg.operations_directory(source)
+
     def test_operations_directory_follows_ownership_across_configuration_recovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / 'recipe'
             legacy = source / 'deployment'
             private = Path(tmp) / 'recipe-ops'
             (legacy / '.local').mkdir(parents=True)
-            self.assertEqual(cfg.operations_directory(source), private)
+            self.assertEqual(cfg.operations_directory(source), legacy / 'local')
             (legacy / 'local.json').touch()
             self.assertEqual(cfg.operations_directory(source), legacy)
             (legacy / '.local/ownership.json').touch()
@@ -43,7 +56,43 @@ class ConfigurationTests(unittest.TestCase):
                 cfg.operations_directory(source)
             (legacy / '.local/ownership.json').unlink()
             self.assertEqual(cfg.operations_directory(source), private)
-            self.assertEqual(cfg.operations_directory(Path(tmp) / 'candidate'), Path(tmp) / 'candidate-ops')
+            (private / '.local').mkdir()
+            (private / '.local/ownership.json').touch()
+            (private / 'local.json').unlink()
+            self.assertEqual(cfg.operations_directory(source), private)
+
+    def test_local_symlink_reuses_existing_sibling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'recipe'
+            local = source / 'deployment/local'
+            local.parent.mkdir(parents=True)
+            sibling = Path(tmp) / 'recipe-ops'
+            (sibling / '.local').mkdir(parents=True)
+            (sibling / '.local/ownership.json').touch()
+            (sibling / 'local.json').touch()
+            local.symlink_to('../../recipe-ops', target_is_directory=True)
+            self.assertEqual(cfg.operations_directory(source), local)
+            self.assertTrue((local / '.local/ownership.json').samefile(sibling / '.local/ownership.json'))
+            (local.parent / 'local.json').touch()
+            with self.assertRaisesRegex(ValueError, 'Conflicting installations'):
+                cfg.operations_directory(source)
+
+    def test_broken_or_conflicting_local_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'recipe'
+            local = source / 'deployment/local'
+            local.parent.mkdir(parents=True)
+            external = Path(tmp) / 'private'
+            local.symlink_to(external, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, 'must link to an existing'):
+                cfg.operations_directory(source)
+            external.mkdir()
+            self.assertEqual(cfg.operations_directory(source), local)
+            sibling = Path(tmp) / 'recipe-ops'
+            sibling.mkdir()
+            (sibling / 'local.json').touch()
+            with self.assertRaisesRegex(ValueError, 'Conflicting installations'):
+                cfg.operations_directory(source)
 
     def test_example_plan_has_no_external_side_effects(self):
         with patch('subprocess.run',side_effect=AssertionError('external command')), \

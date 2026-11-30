@@ -75,8 +75,10 @@ Host CUDA development packages, host NCCL and host Zig are unnecessary: build an
 
 ### Configure and capture the baseline
 
+For an existing installation, locate or link its [installation directory](deployment/README.md#installation-layout) before using the checkout. For a fresh installation, run the following from its root.
+
 ```bash
-ops_dir="$(pwd -P)-ops"
+ops_dir=deployment/local
 install -d -m 700 "$ops_dir"
 test -e "$ops_dir/local.json" || cp deployment/config/cluster.example.json "$ops_dir/local.json"
 # Edit "$ops_dir/local.json" for your pair before init.
@@ -87,7 +89,7 @@ python3 cluster init
 
 Set the worker SSH target, each host's data root and rail names/addresses, API bind/port and rendezvous port. Set `allow_temporary_drm=true` after reviewing [rollback](#rollback). The API defaults to loopback; choosing a LAN bind also requires `api.allow_unauthenticated_lan=true`. There is no API authentication.
 
-`plan` previews the configuration. `doctor` reads host and network state. `init` records ownership and both host baselines. Run `cluster` from the Git checkout. Back up `local.json` and the complete `.local/` in its sibling `<checkout>-ops/` directory. Earlier installations with in-tree configuration or ownership records continue using `deployment/`.
+`plan` previews the configuration. `doctor` reads host and network state. `init` records ownership and both host baselines. Back up the contents of the gitignored `deployment/local/` directory, including `local.json` and the complete `.local/` recovery records.
 
 ### Acquire and verify assets
 
@@ -165,10 +167,10 @@ python3 cluster check-host
 
 Stop removes this installation's serving containers and restores its journaled host state. It retains downloaded assets, caches, source, images and receipts. Keep the private operations directory through restoration.
 
-If the configuration changed, use the saved original. For an older in-tree installation, set `ops_dir=deployment` instead.
+If the configuration changed, use the original saved in the installation directory. For an earlier install, substitute its [existing directory](deployment/README.md#installation-layout) for `deployment/local`.
 
 ```bash
-ops_dir="$(pwd -P)-ops"
+ops_dir=deployment/local
 python3 cluster --config "$ops_dir/.local/installed.json" stop
 python3 cluster --config "$ops_dir/.local/installed.json" check-host
 ```

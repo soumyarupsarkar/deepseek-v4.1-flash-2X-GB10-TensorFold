@@ -133,7 +133,7 @@ The large-session qualification used an identical primed document, 261,120 input
 Use an otherwise idle pair and record the source, image, asset/profile hashes, dependencies, drivers, power/temperature state, client revision and complete workload. Keep output outside Git. These commands send substantial inference workloads; they are not preparation checks.
 
 ```bash
-measurements="$(pwd -P)-ops/.local/measurements"
+measurements=deployment/local/.local/measurements
 mkdir -p "$measurements"
 python3 tools/dsv41/kit_bench.py \
   --base http://127.0.0.1:8000 --model deepseek-v4.1-flash \

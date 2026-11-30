@@ -17,5 +17,6 @@ venv/
 zig-out/
 
 # Per-installation configuration, ownership journals and operational receipts.
+/deployment/local
 /deployment/local.json
 /deployment/.local/

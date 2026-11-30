@@ -14,6 +14,6 @@ python3 -B cluster --config deployment/config/cluster.example.json plan
 
 These portable checks require only Python's standard library. The ARM64 native CPU/server CI job also downloads the pinned compiler and grammar source and needs CMake and a C++ compiler. GPU tests require the supported pair and model assets; neither is replaced by portable checks. Engine source hashes deliberately fail after an unqualified engine edit. Update the manifest only alongside reviewed hardware qualification evidence.
 
-Never commit `deployment/local.json`, `.local/` journals, credentials, weight files, raw service logs or private prompts. Use examples with documentation hostnames. Scan all proposed public history, not only the working tree. Do not submit model files or proprietary container layers.
+Keep the installation directory or symlink (`deployment/local`), private configuration, recovery journals, credentials, weight files, raw service logs and private prompts out of Git. Use examples with documentation hostnames. Scan all proposed public history, not only the working tree. Do not submit model files or proprietary container layers.
 
 Installation experiments need an idle dedicated pair and a captured baseline. Keep data and images until stop/restoration passes. Do not run privileged hardware CI on untrusted pull requests. See [release status](release/STATUS.md) for remaining acceptance work.

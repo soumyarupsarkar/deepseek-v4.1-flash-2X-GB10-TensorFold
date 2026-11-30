@@ -15,10 +15,10 @@ Stop checks exact ownership, attempts both rank cleanups even if one operation f
 
 ## Interrupted start or changed local configuration
 
-Re-run stop using the saved configuration. For an older in-tree installation, set `ops_dir=deployment`.
+Re-run stop using the saved configuration. Set `ops_dir` to your [installation directory](README.md#installation-layout).
 
 ```bash
-ops_dir="$(pwd -P)-ops"
+ops_dir=deployment/local
 python3 cluster --config "$ops_dir/.local/installed.json" stop
 python3 cluster --config "$ops_dir/.local/installed.json" check-host
 ```

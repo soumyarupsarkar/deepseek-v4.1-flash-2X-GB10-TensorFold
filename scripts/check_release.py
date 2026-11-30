@@ -45,9 +45,9 @@ def main():
                       cwd=ROOT, capture_output=True).returncode:
         failures.append('public upstream ancestry missing')
     paths = set(git('ls-files', '-c', '-o', '-z', '--exclude-standard').rstrip('\0').split('\0'))
-    prohibited = ('deployment/.local/', 'deployment/records/', 'deployment/baseline/')
+    prohibited = ('deployment/local/', 'deployment/.local/', 'deployment/records/', 'deployment/baseline/')
     for name in paths:
-        if (name.startswith(prohibited) or name == 'deployment/local.json'
+        if (name.startswith(prohibited) or name in ('deployment/local', 'deployment/local.json')
                 or name.endswith(('.safetensors', '.pem', '.env', '.log'))
                 or Path(name).name in ('.env', 'hf-token')):
             failures.append('installation/asset file included: ' + name)

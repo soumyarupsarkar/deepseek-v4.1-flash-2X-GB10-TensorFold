@@ -84,7 +84,7 @@ Use the clean, pinned checkout that owns the running deployment as `--source`.
 From that checkout, the command is:
 
 ```bash
-measurements="$(pwd -P)-ops/.local/measurements"
+measurements=deployment/local/.local/measurements
 mkdir -p "$measurements"
 python3 -B benchmarks/native_decode.py --source . \
   --out "$measurements"/native-c1-new.json

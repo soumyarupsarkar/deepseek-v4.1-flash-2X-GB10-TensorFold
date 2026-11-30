@@ -29,8 +29,28 @@ avoiding a second 203 GB copy. The pinned native kit adds approximately 0.67 GB 
 
 ## Configure and record the baseline
 
+### Installation layout
+
+Run these commands from the checkout root. A fresh installation uses
+`deployment/local/` for `local.json` and the generated `.local/` recovery
+records. Git ignores the directory. Back up its contents before cleaning or
+replacing the checkout.
+
+You can keep those files outside the checkout by linking `deployment/local`
+to their directory before setup. For example, if your existing installation
+is in the sibling `<checkout>-ops/` and `deployment/local` is absent, run
+`ln -sT "$(pwd -P)-ops" deployment/local`. After replacing the checkout,
+recreate the link to use the same configuration and rollback records.
+
+Earlier installations also work in place. If you have `local.json` or
+`.local/ownership.json` directly under `deployment/` or `<checkout>-ops/`,
+use that directory for `ops_dir` in the commands below. An existing
+installation can resume without running `init` again.
+
+For a fresh installation, configure the two hosts and capture their baseline.
+
 ```bash
-ops_dir="$(pwd -P)-ops"
+ops_dir=deployment/local
 install -d -m 700 "$ops_dir"
 test -e "$ops_dir/local.json" || cp deployment/config/cluster.example.json "$ops_dir/local.json"
 # Edit "$ops_dir/local.json" before init.
@@ -45,11 +65,9 @@ roots, API bind/port and rendezvous port. Review rollback before setting
 new build. A LAN bind additionally requires
 `api.allow_unauthenticated_lan=true`; this recipe exposes no API authentication.
 
-`plan` performs no host actions. `doctor` reads host/network state. `init`
+`plan` previews the configuration. `doctor` reads host/network state. `init`
 creates an installation UUID, captures both host baselines and pins the local
-configuration. Keep `local.json` and the complete `.local/` together in the
-sibling `<checkout>-ops/` directory. Existing in-tree installations use
-`deployment/` for both.
+configuration.
 
 ## Acquire verified inputs
 
@@ -174,10 +192,10 @@ models, prepared/kernel caches, images and source. `check-host` compares the
 host baseline, including rail addresses and MTUs, without overwriting unexpected
 differences. Keep all recovery state until restoration succeeds.
 
-If local configuration changed, use its saved original copy. For an in-tree installation, set `ops_dir=deployment`.
+If local configuration changed, use its saved original copy. Set `ops_dir` to your [installation directory](#installation-layout).
 
 ```bash
-ops_dir="$(pwd -P)-ops"
+ops_dir=deployment/local
 python3 cluster --config "$ops_dir/.local/installed.json" stop
 python3 cluster --config "$ops_dir/.local/installed.json" check-host
 ```

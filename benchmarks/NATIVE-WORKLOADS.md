@@ -82,7 +82,7 @@ Use an otherwise idle deployment and a new receipt filename. Point `--source`
 to the clean checkout that owns the running image:
 
 ```bash
-measurements="$(pwd -P)-ops/.local/measurements"
+measurements=deployment/local/.local/measurements
 mkdir -p "$measurements"
 python3 -B benchmarks/native_workloads.py --source . \
   --out "$measurements"/native-workloads-new.json

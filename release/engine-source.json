@@ -66,7 +66,7 @@
     },
     {
       "path": "deployment/config/profile.json",
-      "sha256": "a69876e72875355e59dc47c40899b324e85bb8137b4d0d67880721a7f274d7d5"
+      "sha256": "aa417df77f3daf83313fcb3c44847dc689d78e08a205521de93fe49eda8374c9"
     },
     {
       "path": "deployment/config/requirements-resolved.txt",
@@ -90,11 +90,11 @@
     },
     {
       "path": "deployment/scripts/cli.py",
-      "sha256": "35de0551ab956e9b200825550cdc6f4a6c3ee6509043bf12504cf7493bd8e821"
+      "sha256": "cae7edf2a2c4095bf7c562f703f93c5f04de22e74c247b947e9982b42b7c7d56"
     },
     {
       "path": "deployment/scripts/configuration.py",
-      "sha256": "b3199424d29d0a882f784f6af27796ab71dd076de7d5f9c959cab8fe4ce96152"
+      "sha256": "f4f3151f42a1765cebdd3971775380c4b0b6e65b524c9183bc78e6f7badd6620"
     },
     {
       "path": "deployment/scripts/engine_health.py",

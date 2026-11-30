@@ -11,14 +11,22 @@ CONFIG = SOURCE / 'deployment/config'
 
 
 def operations_directory(source):
-    """Existing in-tree installations retain their own configuration and journals."""
-    private = source.with_name(source.name + '-ops')
-    legacy = source / 'deployment'
-    if (legacy / 'local.json').exists() or (legacy / '.local/ownership.json').exists():
-        if (private / 'local.json').exists() or (private / '.local/ownership.json').exists():
-            raise ValueError(f'Conflicting installations in {legacy} and {private}')
-        return legacy
-    return private
+    """Use deployment/local (directory or symlink), preserving existing installations."""
+    deployment = source / 'deployment'
+    local = deployment / 'local'
+    selected = None
+    for directory in (local, deployment, source.with_name(source.name + '-ops')):
+        if directory == local and local.is_symlink():
+            if not local.is_dir():
+                raise ValueError(f'{local} must link to an existing operations directory')
+        elif not (directory / 'local.json').exists() and not (directory / '.local/ownership.json').exists():
+            continue
+
+        if selected is None:
+            selected = directory
+        elif not selected.samefile(directory):
+            raise ValueError(f'Conflicting installations in {selected} and {directory}')
+    return selected or local
 
 
 OPERATIONS = operations_directory(SOURCE)

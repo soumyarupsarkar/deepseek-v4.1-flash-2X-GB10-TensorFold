@@ -5,10 +5,11 @@ Main can serve directly. Use a separate worktree for experiments or a cutover
 that needs both revisions available. Keep the serving checkout at the same
 path and commit while active. The paired monitor runs its controller there.
 
-The sibling `<checkout>-ops/` directory holds `local.json` and `.local/`.
+The gitignored `deployment/local/` directory holds `local.json` and `.local/`.
 Back up both to preserve the installation UUID, original configuration, host
-baselines, display journals, asset receipts and image checks. Existing
-installations with in-tree state continue to use `deployment/`.
+baselines, display journals, asset receipts and image checks. The directory
+can also be a symlink to private storage. See the [installation layout](README.md#installation-layout)
+for linking a checkout or locating an earlier installation.
 
 ## Qualify a cutover
 
@@ -47,10 +48,10 @@ shutdown; the allocator ceiling does not account for every host allocation.
 
 ## Restore normal host operation
 
-Use the active installation's saved configuration. For a legacy in-tree installation, set `ops_dir=deployment` in the first line.
+Use the active installation's saved configuration. Set `ops_dir` to its [installation directory](README.md#installation-layout).
 
 ```bash
-ops_dir="$(pwd -P)-ops"
+ops_dir=deployment/local
 python3 -B cluster --config "$ops_dir/.local/installed.json" stop
 python3 -B cluster --config "$ops_dir/.local/installed.json" check-host
 ```
