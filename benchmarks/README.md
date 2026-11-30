@@ -133,15 +133,16 @@ The large-session qualification used an identical primed document, 261,120 input
 Use an otherwise idle pair and record the source, image, asset/profile hashes, dependencies, drivers, power/temperature state, client revision and complete workload. Keep output outside Git. These commands send substantial inference workloads; they are not preparation checks.
 
 ```bash
-mkdir -p deployment/.local/measurements
+measurements="$(pwd -P)-ops/.local/measurements"
+mkdir -p "$measurements"
 python3 tools/dsv41/kit_bench.py \
   --base http://127.0.0.1:8000 --model deepseek-v4.1-flash \
   decode --set b --tokens 384 --reps 3 \
-  --out deployment/.local/measurements/kit-decode.json
+  --out "$measurements"/kit-decode.json
 python3 deployment/scripts/benchmark.py \
   --suite benchmarks/headline-suite.json --record fresh-headlines --warmup
 ```
 
-The local script requires the portable launch receipt at `deployment/.local/launch.json`, archives its own code and prompt fixture, and fails on cold-cache reuse, counter contamination or allocator/capture growth. Use a unique record name; preserve failed receipts. For kit prefill comparisons, additionally prove zero prefix hits through health counters and retain that evidence. A kit command alone does not establish a cold-cache claim.
+The local script requires the portable launch receipt in the private operations directory at `.local/launch.json`, archives its own code and prompt fixture, and fails on cold-cache reuse, counter contamination or allocator/capture growth. Use a unique record name; preserve failed receipts. For kit prefill comparisons, additionally prove zero prefix hits through health counters and retain that evidence. A kit command alone does not establish a cold-cache claim.
 
 Do not combine kit and local timing definitions into a speed ranking. [Other recipes](../deployment/COMPARISON.md) differ in hardware runs, overlay, KV format, memory budget, chunking and client workloads.

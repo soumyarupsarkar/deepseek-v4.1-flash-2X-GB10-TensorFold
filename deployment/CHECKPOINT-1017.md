@@ -46,7 +46,7 @@ Their inputs do not come from the inference server's request history.
 ## Reversible migration
 
 Keep the previous **clean source checkout, built image on both hosts,
-`deployment/local.json`, entire `deployment/.local/` directory, model/Engram
+private operations directory (both `local.json` and `.local/`), model/Engram
 files and both prepared rank caches**. The state directory contains ownership,
 asset hashes, cache fingerprints and the actual host restoration journals.
 Git alone is not a deployment backup.

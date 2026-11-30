@@ -82,9 +82,10 @@ Use an otherwise idle deployment and a new receipt filename. Point `--source`
 to the clean checkout that owns the running image:
 
 ```bash
-mkdir -p deployment/.local/measurements
+measurements="$(pwd -P)-ops/.local/measurements"
+mkdir -p "$measurements"
 python3 -B benchmarks/native_workloads.py --source . \
-  --out deployment/.local/measurements/native-workloads-new.json
+  --out "$measurements"/native-workloads-new.json
 ```
 
 The runner checks rank/image identity, paired monitor, graph budget, readiness,

@@ -6,8 +6,8 @@ a dedicated loopback-bound installation with its matching image and private
 state; the native adapters refuse a LAN-bound configuration. They neither read
 ordinary inference traffic nor reuse user prompts.
 
-Receipts are private under `deployment/.local/qualification/records/`; benchmark
-receipts are under `deployment/.local/records/`. Choose a new `--record` for
+The private operations directory holds qualification receipts in
+`.local/qualification/records/` and benchmark receipts in `.local/records/`. Choose a new `--record` for
 every attempt. Preserve failures and interruptions. Publish only reviewed
 aggregate evidence, not raw host state or service logs.
 

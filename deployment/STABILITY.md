@@ -47,8 +47,8 @@ The initial run used
 for runtime `6aaec5b3`. A new image needs its own matching finite prerequisites;
 the client rejects evidence from a different source or image.
 
-Choose a fresh record name. Evidence lives in the serving checkout under
-`deployment/.local/qualification/endurance/<record>/`:
+Choose a fresh record name. The operations directory holds endurance evidence in
+`.local/qualification/endurance/<record>/`.
 
 - `status.json`: phase, progress, source/image, target finish, final memory summary.
 - `cycles.jsonl`: mixed/deep results, replay checks and detailed quiet endpoints.

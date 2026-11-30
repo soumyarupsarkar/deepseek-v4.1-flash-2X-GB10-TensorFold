@@ -84,9 +84,10 @@ Use the clean, pinned checkout that owns the running deployment as `--source`.
 From that checkout, the command is:
 
 ```bash
-mkdir -p deployment/.local/measurements
+measurements="$(pwd -P)-ops/.local/measurements"
+mkdir -p "$measurements"
 python3 -B benchmarks/native_decode.py --source . \
-  --out deployment/.local/measurements/native-c1-new.json
+  --out "$measurements"/native-c1-new.json
 ```
 
 When running the benchmark helper from a separate development checkout, pass
@@ -101,7 +102,7 @@ The equivalent unwrapped kit command is:
 python3 tools/dsv41/kit_bench.py \
   --base http://127.0.0.1:8000 --model deepseek-v4.1-flash \
   decode --set b --tokens 384 --reps 3 \
-  --out deployment/.local/measurements/kit-c1-new.json
+  --out "$measurements"/kit-c1-new.json
 ```
 
 Use the configured API port. The unwrapped command uses the same workload and

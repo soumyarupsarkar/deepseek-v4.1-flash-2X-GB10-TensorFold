@@ -45,7 +45,7 @@ def main():
     require(out.parent.is_dir(), 'Create the receipt directory first')
 
     sys.path.insert(0, str(source / 'deployment/scripts'))
-    from configuration import load, profile
+    from configuration import STATE, load, profile
     from runtime import Pair
     from engine_health import ready
     sys.path.insert(0, str(ROOT / 'tools/dsv41'))
@@ -56,7 +56,7 @@ def main():
 
     revision = git('rev-parse', 'HEAD')
     require(not git('status', '--porcelain'), 'Serving checkout must be clean')
-    pair = Pair(load(source / 'deployment/local.json'))
+    pair = Pair(load(STATE.parent / 'local.json'))
     pair.ownership()
     launch_path = pair.state / 'launch.json'
     launch = json.loads(launch_path.read_text())

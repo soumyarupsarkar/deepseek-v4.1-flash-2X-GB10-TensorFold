@@ -1,15 +1,14 @@
 # Development, deployment and cutover
 
-Use this repository as the source for future changes. Keep a separate, clean
-checkout at the selected commit for the running installation. Its directory
-must stay at the same path while active: the paired monitor records that path.
-Develop, review and publish changes from the development checkout; production
-should not follow an automatic `git pull` or build uncommitted files.
+Run the installation from a clean checkout pinned to the qualified image.
+Main can serve directly. Use a separate worktree for experiments or a cutover
+that needs both revisions available. Keep the serving checkout at the same
+path and commit while active. The paired monitor runs its controller there.
 
-The deployment checkout owns its Git-ignored `deployment/local.json` and
-`deployment/.local/` state. Preserve the whole state directory, including the
-installation UUID, original configuration, host baselines, display journals,
-asset receipts and image/precompile records. Git history does not back it up.
+The sibling `<checkout>-ops/` directory holds `local.json` and `.local/`.
+Back up both to preserve the installation UUID, original configuration, host
+baselines, display journals, asset receipts and image checks. Existing
+installations with in-tree state continue to use `deployment/`.
 
 ## Qualify a cutover
 
@@ -48,11 +47,12 @@ shutdown; the allocator ceiling does not account for every host allocation.
 
 ## Restore normal host operation
 
-Use the active installation's saved configuration:
+Use the active installation's saved configuration. For a legacy in-tree installation, set `ops_dir=deployment` in the first line.
 
 ```bash
-python3 -B cluster --config deployment/.local/installed.json stop
-python3 -B cluster --config deployment/.local/installed.json check-host
+ops_dir="$(pwd -P)-ops"
+python3 -B cluster --config "$ops_dir/.local/installed.json" stop
+python3 -B cluster --config "$ops_dir/.local/installed.json" check-host
 ```
 
 This restores the recipe-managed host state while retaining source, weights,
