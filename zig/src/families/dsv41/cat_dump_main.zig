@@ -39,6 +39,17 @@ fn nonEmpty(v: ?[*:0]const u8) ?[]const u8 {
     return if (s.len == 0) null else s;
 }
 
+fn isValidSampleId(id: []const u8) bool {
+    if (id.len == 0 or id.len > 128) return false;
+    if (std.mem.eql(u8, id, ".") or std.mem.eql(u8, id, "..")) return false;
+    for (id) |ch| {
+        const ok = (ch >= 'a' and ch <= 'z') or (ch >= 'A' and ch <= 'Z') or
+            (ch >= '0' and ch <= '9') or ch == '_' or ch == '-' or ch == '.';
+        if (!ok) return false;
+    }
+    return true;
+}
+
 fn seconds(since: std.Io.Timestamp, io: std.Io) f64 {
     const dt = std.Io.Timestamp.now(io, .awake).nanoseconds - since.nanoseconds;
     return @as(f64, @floatFromInt(dt)) / 1e9;
@@ -206,6 +217,7 @@ pub fn main(init: std.process.Init) !u8 {
         const line = std.mem.trim(u8, raw, " \r\t");
         if (line.len == 0) continue;
         const spec = try std.json.parseFromSliceLeaky(SeqSpec, a, line, .{ .ignore_unknown_fields = true });
+        if (!isValidSampleId(spec.id)) return error.BadSampleId;
         if (spec.ids.len == 0 or spec.ids.len > max_len) return error.BadSeqLength;
         if (seen_ids.contains(spec.id)) return error.DuplicateSampleId;
         try seen_ids.put(spec.id, {});

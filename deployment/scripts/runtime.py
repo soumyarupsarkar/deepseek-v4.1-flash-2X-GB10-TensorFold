@@ -365,28 +365,92 @@ class Pair:
 
     def _stage_file(self, local_path, rel_name):
         src = Path(local_path).resolve()
-        if not src.is_file():
-            raise FileNotFoundError(f'Missing file to stage: {src}')
-        digest = hashlib.sha256(src.read_bytes()).hexdigest()
+        if not src.is_file() or src.is_symlink():
+            raise FileNotFoundError(f'Missing regular file to stage: {src}')
+        data = src.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
         staged = {}
+        # Reject symlinks anywhere under data_root/state before atomically replacing target.
+        write_helper = (
+            "import hashlib,os,pathlib,sys\n"
+            "root=pathlib.Path(sys.argv[1]); rel=pathlib.PurePosixPath(sys.argv[2]); want=sys.argv[3]\n"
+            "if rel.is_absolute() or '..' in rel.parts or len(rel.parts)!=2: raise ValueError('bad rel_name')\n"
+            "state=root/'state'\n"
+            "if state.is_symlink() or not state.is_dir(): raise ValueError('state root invalid')\n"
+            "parent=state/rel.parts[0]\n"
+            "if parent.is_symlink(): raise ValueError('staging dir is symlink')\n"
+            "parent.mkdir(mode=0o700,exist_ok=True)\n"
+            "dst=parent/rel.parts[1]\n"
+            "if dst.is_symlink(): raise ValueError('staging target is symlink')\n"
+            "tmp=parent/(rel.parts[1]+'.tmp.'+str(os.getpid()))\n"
+            "raw=sys.stdin.buffer.read()\n"
+            "got=hashlib.sha256(raw).hexdigest()\n"
+            "if got!=want: raise ValueError('sha256 mismatch')\n"
+            "fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)\n"
+            "try:\n"
+            " with os.fdopen(fd,'wb') as f: f.write(raw); f.flush(); os.fsync(f.fileno())\n"
+            " os.replace(tmp,dst)\n"
+            "except BaseException:\n"
+            " tmp.unlink(missing_ok=True); raise\n"
+            "print(str(dst))\n"
+        )
         for host in ('head', 'worker'):
-            dst = str(Path(self.config[host]['data_root']) / 'state' / rel_name)
-            self.run(host, ['mkdir', '-p', str(Path(dst).parent)], timeout=20)
-            if host == 'head':
-                shutil.copyfile(src, dst)
-            else:
-                subprocess.run(
-                    ['scp', '-q', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
-                     '-o', 'UpdateHostKeys=no', str(src), self.config['worker']['ssh'] + ':' + dst],
-                    check=True, timeout=180,
-                )
-            got = self.run(host, ['python3', '-B', '-c',
-                                  'import hashlib,pathlib,sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())',
-                                  dst], timeout=60).stdout.strip()
-            if got != digest:
-                raise RuntimeError(f'{host}: staged file SHA-256 mismatch for {rel_name}')
-            staged[host] = dst
+            cmd = ['python3', '-B', '-c', write_helper, self.config[host]['data_root'], rel_name, digest]
+            full = cmd if host == 'head' else [
+                'ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+                '-o', 'UpdateHostKeys=no', self.config['worker']['ssh'], shlex.join(cmd),
+            ]
+            res = subprocess.run(full, input=data, capture_output=True, check=True, timeout=180)
+            staged[host] = res.stdout.decode().strip()
         return staged, digest
+
+    def _remove_owned_cat_containers(self, host):
+        ids = self.docker(
+            host, 'ps', '-aq',
+            '--filter', 'label=' + LABEL + '=' + self.ownership(),
+            '--filter', 'label=' + ROLE + '=cat-dump',
+            timeout=30,
+        ).stdout.split()
+        if not ids:
+            return
+        rows = json.loads(self.docker(host, 'inspect', *ids, timeout=30).stdout)
+        for row in rows:
+            labels = row.get('Config', {}).get('Labels', {})
+            if labels.get(LABEL) == self.ownership() and labels.get(ROLE) == 'cat-dump':
+                self.docker(host, 'rm', '-f', row['Id'], timeout=30)
+
+    def _verify_native_caches(self, image):
+        from assets import verify
+        from configuration import CONFIG, prepared_producer
+        from native_assets import verify_kit
+        from native_prepare import inventory
+        prepared_readonly = (self.state / 'prepared-import.json').exists()
+        prepared = read(self.state / 'prepared-import.json') if prepared_readonly else None
+        if prepared and (set(prepared['hosts']) != {'head', 'worker'} or prepared['weights_source_sha256'] !=
+                prepared_producer()['weights_source_sha256']):
+            raise RuntimeError('Imported prepared cache is incomplete or its loader source changed')
+        compatibility = read(self.state / 'native-cache-check.json')
+        if (compatibility['image'] != image or compatibility['status'] != 'passed'
+                or set(compatibility['hosts']) != {'head', 'worker'}
+                or compatibility['assets_sha256'] != hashlib.sha256((self.state / 'runtime-assets.json').read_bytes()).hexdigest()
+                or compatibility['kit_revision'] != read(CONFIG / 'native-inputs.json')['kernel_kit']['revision']):
+            raise RuntimeError('Check both prepared caches with the selected native image before loading')
+        for host in ('head', 'worker'):
+            self.roots(host); self.idle(host); verify(self, host, full=False)
+            verify_kit(self, host, full=False)
+            current_cache = inventory(self, host)
+            checked_cache = {k: compatibility['hosts'][host][k] for k in ('name', 'fingerprint')}
+            if current_cache != checked_cache:
+                raise RuntimeError('Native-verified prepared cache changed; verify it again before loading')
+            if prepared:
+                code = "import json,pathlib,sys\np=pathlib.Path(sys.argv[1]);expected=json.loads(sys.argv[2]);s=p.stat()\nif p.is_symlink() or [s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns]!=expected:raise ValueError('Imported prepared cache fingerprint changed')\n"
+                row = prepared['hosts'][host]
+                self.run(host, ['python3', '-B', '-c', code, self.config[host]['data_root'] + '/prepared/' + row['name'],
+                                json.dumps(row['fingerprint'])], timeout=30)
+            row = json.loads(self.docker(host, 'image', 'inspect', image, timeout=30).stdout)[0]
+            if row['Id'] != image:
+                raise RuntimeError('Image ID differs')
+        return prepared_readonly
 
     def start(self, weight_variant=None, *, drop_reasoning_history=False, round_rows=None, lora_overlay=None):
         if not self.config['allow_temporary_drm']:
@@ -397,7 +461,6 @@ class Pair:
             raise RuntimeError('Source/profile differs from the selected image; rebuild and qualify it first')
         if any(self.containers(h) for h in ('head','worker')):
             raise RuntimeError('Owned rank containers exist; stop the pair before another start')
-        from assets import verify
         from keys_overlay import selected, variant, verify as verify_overlay
         weight_variant = selected(self) if weight_variant is None else variant(weight_variant)
         p = profile(weight_variant, round_rows=round_rows); image = build['id']
@@ -405,45 +468,17 @@ class Pair:
         if precompile['image'] != image or precompile['status'] != 'passed':
             raise RuntimeError('Precompile the selected image with model weights unloaded')
         rails, cards = {}, {}
-        prepared_readonly = (self.state/'prepared-import.json').exists()
-        prepared = read(self.state/'prepared-import.json') if prepared_readonly else None
-        from configuration import prepared_producer
-        if prepared and (set(prepared['hosts'])!={'head','worker'} or prepared['weights_source_sha256']!=
-                prepared_producer()['weights_source_sha256']):
-            raise RuntimeError('Imported prepared cache is incomplete or its loader source changed')
-        compatibility = read(self.state/'native-cache-check.json')
-        from configuration import CONFIG
-        if (compatibility['image'] != image or compatibility['status'] != 'passed'
-                or set(compatibility['hosts']) != {'head','worker'}
-                or compatibility['assets_sha256'] != hashlib.sha256((self.state/'runtime-assets.json').read_bytes()).hexdigest()
-                or compatibility['kit_revision'] != read(CONFIG/'native-inputs.json')['kernel_kit']['revision']):
-            raise RuntimeError('Check both prepared caches with the selected native image before loading')
+        prepared_readonly = self._verify_native_caches(image)
         if weight_variant == 'keys':
             verify_overlay(self,image)
-        staged_lora, lora_sha256 = (self._stage_file(lora_overlay, 'cat-lora/adapter.safetensors')
-                                    if lora_overlay is not None else ({'head': None, 'worker': None}, None))
         for host in ('head','worker'):
-            self.roots(host); self.idle(host); verify(self,host,full=False)
-            from native_assets import verify_kit
-            verify_kit(self, host, full=False)
-            from native_prepare import inventory
-            current_cache = inventory(self, host)
-            checked_cache = {k:compatibility['hosts'][host][k] for k in ('name','fingerprint')}
-            if current_cache != checked_cache:
-                raise RuntimeError('Native-verified prepared cache changed; verify it again before loading')
-            if prepared:
-                code="import json,pathlib,sys\np=pathlib.Path(sys.argv[1]);expected=json.loads(sys.argv[2]);s=p.stat()\nif p.is_symlink() or [s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns]!=expected:raise ValueError('Imported prepared cache fingerprint changed')\n"
-                row=prepared['hosts'][host]
-                self.run(host,['python3','-B','-c',code,self.config[host]['data_root']+'/prepared/'+row['name'],
-                               json.dumps(row['fingerprint'])],timeout=30)
-            row = json.loads(self.docker(host,'image','inspect',image,timeout=30).stdout)[0]
-            if row['Id'] != image:
-                raise RuntimeError('Image ID differs')
             if self.memory(host)['MemAvailable'] < 112*2**30:
                 raise RuntimeError(host+': need at least 112 GiB available before loading')
             rails[host] = self.fabric(host)
             code = "import socket,sys\nfor p in sys.argv[1:]:\n with socket.socket() as s:\n  s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(('0.0.0.0',int(p)));s.listen(1)\n"
             self.run(host,['python3','-B','-c',code,str(self.config['api']['port']),str(self.config['master_port'])],timeout=20)
+        staged_lora, lora_sha256 = (self._stage_file(lora_overlay, 'cat-lora/adapter.safetensors')
+                                    if lora_overlay is not None else ({'head': None, 'worker': None}, None))
         started = {}
         try:
             for host in ('head','worker'):
@@ -506,19 +541,36 @@ class Pair:
         from keys_overlay import selected, variant, verify as verify_overlay
         weight_variant = selected(self) if weight_variant is None else variant(weight_variant)
         image = build['id']
+        # Validate command parameters before touching host files or starting any container.
+        out_local = Path(out_dir).resolve()
+        dummy_rails = [dict(r, gid_index=0) for r in self.config['head']['rails']]
+        cat_dump_args(
+            self.config, 'head', self.ownership(), image, dummy_rails,
+            cut_layer=cut_layer,
+            manifest_path=str(Path(self.config['head']['data_root']) / 'state/cat-dump/manifest.jsonl'),
+            out_dir=str(out_local), pool=pool, weight_variant=weight_variant,
+            lora_overlay=(str(Path(self.config['head']['data_root']) / 'state/cat-dump/adapter.safetensors')
+                          if lora_overlay is not None else None),
+            aio=aio,
+        )
+        self._verify_native_caches(image)
         if weight_variant == 'keys':
             verify_overlay(self, image)
-        out_local = Path(out_dir).resolve()
+        rails = {host: self.fabric(host) for host in ('head', 'worker')}
         out_local.mkdir(parents=True, exist_ok=True)
-        rails = {}
-        for host in ('head', 'worker'):
-            self.roots(host); self.idle(host)
-            rails[host] = self.fabric(host)
-        staged_manifest, _ = self._stage_file(manifest_path, 'cat-dump/manifest.jsonl')
-        staged_lora, _ = (self._stage_file(lora_overlay, 'cat-dump/adapter.safetensors')
-                          if lora_overlay is not None else ({'head': None, 'worker': None}, None))
-        procs = {}
+        staged_files = {'head': [], 'worker': []}
+        launched = False
         try:
+            staged_manifest, _ = self._stage_file(manifest_path, 'cat-dump/manifest.jsonl')
+            for h in ('head', 'worker'):
+                staged_files[h].append(staged_manifest[h])
+            if lora_overlay is not None:
+                staged_lora, _ = self._stage_file(lora_overlay, 'cat-dump/adapter.safetensors')
+                for h in ('head', 'worker'):
+                    staged_files[h].append(staged_lora[h])
+            else:
+                staged_lora = {'head': None, 'worker': None}
+            cmds = {}
             for host in ('head', 'worker'):
                 dargs = ['sudo', '-n', 'docker'] + cat_dump_args(
                     self.config, host, self.ownership(), image, rails[host],
@@ -527,42 +579,65 @@ class Pair:
                     pool=pool, weight_variant=weight_variant,
                     lora_overlay=staged_lora[host], aio=aio,
                 )
-                full = dargs if host == 'head' else [
+                cmds[host] = dargs if host == 'head' else [
                     'ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
                     '-o', 'UpdateHostKeys=no', self.config['worker']['ssh'], shlex.join(dargs),
                 ]
-                procs[host] = subprocess.Popen(full, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            launched = True
+            procs = {
+                host: subprocess.Popen(cmds[host], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                for host in ('head', 'worker')
+            }
             r1_tail = []
             def _drain_worker():
-                if procs['worker'].stdout is None:
-                    return
-                for line in procs['worker'].stdout:
-                    r1_tail.append(line.rstrip('\n'))
-                    if len(r1_tail) > 50:
-                        del r1_tail[:-50]
+                if procs['worker'].stdout is not None:
+                    for line in procs['worker'].stdout:
+                        r1_tail.append(line.rstrip('\n'))
+                        if len(r1_tail) > 50:
+                            del r1_tail[:-50]
+                rc_w = procs['worker'].wait()
+                if rc_w != 0 and procs['head'].poll() is None:
+                    try:
+                        self._remove_owned_cat_containers('head')
+                    except Exception:
+                        pass
+                    procs['head'].terminate()
+            def _drain_head():
+                if procs['head'].stdout is not None:
+                    for line in procs['head'].stdout:
+                        print('[r0] ' + line, end='', flush=True)
+                rc_h = procs['head'].wait()
+                if rc_h != 0 and procs['worker'].poll() is None:
+                    try:
+                        self._remove_owned_cat_containers('worker')
+                    except Exception:
+                        pass
+                    procs['worker'].terminate()
             t_w = threading.Thread(target=_drain_worker, daemon=True)
-            t_w.start()
-            assert procs['head'].stdout is not None
-            for line in procs['head'].stdout:
-                print('[r0] ' + line, end='', flush=True)
+            t_h = threading.Thread(target=_drain_head, daemon=True)
+            t_w.start(); t_h.start()
+            t_h.join(); t_w.join(timeout=30)
+            if procs['worker'].poll() is None:
+                procs['worker'].kill()
             rc0 = procs['head'].wait()
-            t_w.join(timeout=30)
             rc1 = procs['worker'].wait()
             if rc0 != 0 or rc1 != 0:
                 for line in r1_tail[-15:]:
                     print('[r1] ' + line, flush=True)
                 raise RuntimeError(f'cat-dump failed: head={rc0}, worker={rc1}')
         finally:
-            for host, rank in (('worker', 1), ('head', 0)):
-                cname = self.config['name'] + '-' + self.ownership()[:8] + '-cat-r' + str(rank)
-                try:
-                    self.docker(host, 'rm', '-f', cname, timeout=30)
-                except Exception:
-                    pass
-                try:
-                    self.run(host, ['rm', '-rf', str(Path(self.config[host]['data_root']) / 'state/cat-dump')], timeout=20)
-                except Exception:
-                    pass
+            if launched:
+                for host in ('worker', 'head'):
+                    try:
+                        self._remove_owned_cat_containers(host)
+                    except Exception:
+                        pass
+            for host in ('worker', 'head'):
+                for path in staged_files[host]:
+                    try:
+                        self.run(host, ['rm', '-f', path], timeout=20)
+                    except Exception:
+                        pass
 
     def switch(self, weight_variant):
         """Restart the pair with another verified weight set; restore on failure.
@@ -583,11 +658,13 @@ class Pair:
         previous = selected(self)
         drop_history = False
         round_rows = None
+        lora_overlay = None
         if was_running:
             launch = read(self.state/'launch.json')
             previous = variant(launch.get('variant','stock'))
             drop_history = launch.get('drop_reasoning_history', False)
             round_rows = int(launch.get('profile', {}).get('environment', {}).get('TF_DS_ROUND_ROWS', 48))
+            lora_overlay = launch.get('lora_overlay')
             if any(len(rows)!=1 or not rows[0]['State']['Running']
                    or rows[0]['Id']!=launch['containers'][host] or rows[0]['Image']!=build['id']
                    for host,rows in present.items()):
@@ -605,14 +682,20 @@ class Pair:
         try:
             if was_running:
                 self.stop()
-            self.start(weight_variant, drop_reasoning_history=drop_history, round_rows=round_rows)
+            start_kw = dict(drop_reasoning_history=drop_history, round_rows=round_rows)
+            if lora_overlay is not None:
+                start_kw['lora_overlay'] = lora_overlay
+            self.start(weight_variant, **start_kw)
             record['status']='passed'
         except BaseException as exc:
             record.update(status='failed',error=type(exc).__name__+': '+str(exc))
             if was_running:
                 try:
                     self.stop()
-                    self.start(previous, drop_reasoning_history=drop_history, round_rows=round_rows)
+                    rollback_kw = dict(drop_reasoning_history=drop_history, round_rows=round_rows)
+                    if lora_overlay is not None:
+                        rollback_kw['lora_overlay'] = lora_overlay
+                    self.start(previous, **rollback_kw)
                     record['status']='rolled-back'
                 except BaseException as recovery:
                     record['recovery_error']=type(recovery).__name__+': '+str(recovery)
