@@ -146,6 +146,20 @@ Both ranks restart and retained sessions are cleared. Plain `cluster start`
 remembers the last successful selection; a fresh installation defaults to
 stock. [Measurements, verification and rollback](deployment/KEYS-1017.md).
 
+### Optional runtime CAT-LoRA overlay & boundary dump
+
+A `catpt-dsv41-lora-v1` BF16 LoRA adapter (such as [Penance](https://github.com/soumyarupsarkar/penance) trained via [`catpt`](https://github.com/soumyarupsarkar/catpt)) can be loaded at runtime on top of stock or Keys without modifying the immutable rank caches:
+
+```bash
+python3 -B cluster start --variant keys --lora-overlay "$HOME/models/DeepSeek-V4.1-Flash-1017-Keys-Penance/final_lora.safetensors"
+```
+
+The controller stages and SHA-256 verifies the adapter on both hosts and mounts it read-only (`TF_DS_LORA_OVERLAY`). To dump `CATBIN01` trunk activations for offline CAT-LoRA post-training while the pair is stopped:
+
+```bash
+python3 -B cluster cat-dump --manifest dump_manifest.jsonl --out-dir boundary_cache_l24 --cut-layer 24 --variant keys
+```
+
 ### Try the API
 
 With the default bind and port:

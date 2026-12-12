@@ -90,11 +90,11 @@
     },
     {
       "path": "deployment/scripts/cli.py",
-      "sha256": "cae7edf2a2c4095bf7c562f703f93c5f04de22e74c247b947e9982b42b7c7d56"
+      "sha256": "a8d98958102f12cf1718955a06e5acdbec32cee57cefe013ed6c9732073f8d66"
     },
     {
       "path": "deployment/scripts/configuration.py",
-      "sha256": "f4f3151f42a1765cebdd3971775380c4b0b6e65b524c9183bc78e6f7badd6620"
+      "sha256": "85159bae69aa67cf2f1276dbd47d648d08c719a95e83c380ff6d8e40dc80a6e5"
     },
     {
       "path": "deployment/scripts/engine_health.py",
@@ -134,7 +134,7 @@
     },
     {
       "path": "deployment/scripts/runtime.py",
-      "sha256": "b5c57e345873db6015774698b368dda954b93467ea7346e54b3199ebb4955ddb"
+      "sha256": "ec70dd0196cf46f97c84b6fc37200b9a688aec407df0b517974e6967507850d2"
     },
     {
       "path": "tests/publication/fixtures/checkpoint-1017-prompts.json",
@@ -150,7 +150,7 @@
     },
     {
       "path": "zig/build/cuda.zig",
-      "sha256": "32e3ead4f7e7313fbb7cce5b833b0a5122ba5a2efd9727788a15e6b3acbc8e7a"
+      "sha256": "95b8f4a11db346ba9636702a026b80a5b9e2e10faef98a6c1d4bd2a50462d1e5"
     },
     {
       "path": "zig/build/dist.zig",
@@ -1973,6 +1973,10 @@
       "sha256": "714549f9273921a660deafa90814e98a57538c243394d028aec8151aff82e74c"
     },
     {
+      "path": "zig/src/families/dsv41/cat_dump_main.zig",
+      "sha256": "29f400b66059f254a5b68272de9cf2ff67c34de21b0125610691ad8b6d003a59"
+    },
+    {
       "path": "zig/src/families/dsv41/check_main.zig",
       "sha256": "ad8b617f24103091f2ac711c9189a083c2feec84f68d2a5a1242e4a070437f9a"
     },
@@ -1994,7 +1998,7 @@
     },
     {
       "path": "zig/src/families/dsv41/cublas.zig",
-      "sha256": "5e2e8c384f7cacd1a7e94df2290675ebd6de17a367c765081142fe6785328633"
+      "sha256": "966697448968818a18017d669b90030f8cfcb22a1c2a63a25353d6fff6784350"
     },
     {
       "path": "zig/src/families/dsv41/cublaslt.zig",
@@ -2010,7 +2014,7 @@
     },
     {
       "path": "zig/src/families/dsv41/dsv41.zig",
-      "sha256": "cfa78d3cc240bde0aa5b6029487f2ff944231dc0ad372eb1fd1f65012847a717"
+      "sha256": "f440c9b6e282305bc8fc31005185268062a4d6bc85fd56a7b8d53a4a9c915e53"
     },
     {
       "path": "zig/src/families/dsv41/elf.zig",
@@ -2082,7 +2086,7 @@
     },
     {
       "path": "zig/src/families/dsv41/lanes_main.zig",
-      "sha256": "80449b7c762b8f94a3b8e991f401302de0b6feb91a81b5fb55969230151512c2"
+      "sha256": "941e65224bd48c0b14c859d5ae01b1d72946cd17579ecd478e01bfc87e1c7daf"
     },
     {
       "path": "zig/src/families/dsv41/layer_main.zig",
@@ -2097,16 +2101,20 @@
       "sha256": "bee21a2ee4017afc7486d0457fd41413b80deefcb366d0f13d8ce410fa8b56e4"
     },
     {
+      "path": "zig/src/families/dsv41/lora_overlay.zig",
+      "sha256": "bd326241ab630904b07aaec53ab3b4261eab5c6eddfa2d7c2b417ceac05e8818"
+    },
+    {
       "path": "zig/src/families/dsv41/markov_tokens.zig",
       "sha256": "f372d738988fdcea8f51c0ad94742e77505079d8c6464933450af4b30afe1143"
     },
     {
       "path": "zig/src/families/dsv41/model.zig",
-      "sha256": "bb573d42c67df6ceb4187635eb4a8fd4b5bbf4ed9226549b976e837699b116e3"
+      "sha256": "9a5ec977b1240729bc4502db72b96446e04fd4529c9c343ca10b30eb8f98a255"
     },
     {
       "path": "zig/src/families/dsv41/native.zig",
-      "sha256": "c334ada8527f2d0bac10af815ded557c3867388cb3db9500f4d6702217432db9"
+      "sha256": "c9656fd63dbfbb5a97f8511a59bcbf74b62497dc6ef13e21e16c0f8137885d27"
     },
     {
       "path": "zig/src/families/dsv41/ops.zig",
@@ -2134,7 +2142,7 @@
     },
     {
       "path": "zig/src/families/dsv41/prompt.zig",
-      "sha256": "3ab61cc742612c9766bd1b45403251b843afc863778a04955c11c73a0f749e30"
+      "sha256": "f6b2d6980d3d9b340fa0c080df7a297f997d2087adb62c9332c55a345f51540c"
     },
     {
       "path": "zig/src/families/dsv41/prompt2d.zig",
@@ -2166,7 +2174,7 @@
     },
     {
       "path": "zig/src/families/dsv41/round.zig",
-      "sha256": "b417ce9e1862c9b4950a621114326969d146d930e39a314845060f78e695a2b8"
+      "sha256": "554e347ac80ed41989ceb04bc758158be0c8025a0ae758b6851a1145e5531fbc"
     },
     {
       "path": "zig/src/families/dsv41/round2d.zig",
