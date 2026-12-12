@@ -87,12 +87,18 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config',type=Path,default=LOCAL_CONFIG)
     parser.add_argument('action',choices=('plan','init','doctor','fetch','fetch-kit','replicate-kit','prepare','reuse','reuse-prepared','replicate','verify','build',
-                                         'precompile','setup-keys','start','switch','stop','status','check-host','watch'))
-    parser.add_argument('--variant',choices=('stock','keys'),help='Weight set for plan/start/switch; start remembers the last successful choice')
+                                         'precompile','setup-keys','start','switch','stop','status','check-host','watch','cat-dump'))
+    parser.add_argument('--variant',choices=('stock','keys'),help='Weight set for plan/start/switch/cat-dump; start remembers the last successful choice')
     parser.add_argument('--round-rows', type=int, choices=(48,64),
                         help='Verification rows at start (default 64). Choose 48 for additional memory headroom.')
     parser.add_argument('--drop-reasoning-history',action='store_true',
                         help="For this start, omit earlier assistant reasoning when rendering prompts")
+    parser.add_argument('--lora-overlay',type=Path,help='Optional BF16 CAT-LoRA safetensors overlay for start or cat-dump')
+    parser.add_argument('--manifest',type=Path,help='Tokenized sequences.jsonl manifest for cat-dump')
+    parser.add_argument('--out-dir',type=Path,help='Output directory for cat-dump CATBIN01 boundaries/logits')
+    parser.add_argument('--cut-layer',type=int,default=24,choices=(24,28,32,36),help='CAT trunk cut layer for cat-dump (default 24)')
+    parser.add_argument('--pool',type=int,default=4096,help='KV pool size for cat-dump (default 4096)')
+    parser.add_argument('--no-aio',dest='aio',action='store_false',default=True,help='Disable async Engram I/O during cat-dump')
     parser.add_argument('--overlay-source',type=Path,help='Verified local Keys sidecar for setup-keys, avoiding a download')
     parser.add_argument('--from-head',help='Existing head asset root for reuse (never adopted)')
     parser.add_argument('--from-worker',help='Existing worker asset root for reuse (never adopted)')
@@ -102,10 +108,16 @@ def main():
         parser.error('--round-rows applies only to plan/start')
     if args.drop_reasoning_history and args.action != 'start':
         parser.error('--drop-reasoning-history applies only to start')
-    if args.variant and args.action not in ('plan','start','switch'):
-        parser.error('--variant applies only to plan/start/switch')
+    if args.lora_overlay and args.action not in ('start','cat-dump'):
+        parser.error('--lora-overlay applies only to start/cat-dump')
+    if args.variant and args.action not in ('plan','start','switch','cat-dump'):
+        parser.error('--variant applies only to plan/start/switch/cat-dump')
     if args.action=='switch' and not args.variant:
         parser.error('switch requires --variant stock or keys')
+    if args.action=='cat-dump' and (not args.manifest or not args.out_dir):
+        parser.error('cat-dump requires --manifest and --out-dir')
+    if (args.manifest or args.out_dir) and args.action!='cat-dump':
+        parser.error('--manifest and --out-dir apply only to cat-dump')
     if args.overlay_source and args.action!='setup-keys':
         parser.error('--overlay-source applies only to setup-keys')
     if args.action not in ('reuse','reuse-prepared') and (args.from_head or args.from_worker or args.reuse_prepared):
@@ -162,10 +174,11 @@ def main():
         elif args.action=='setup-keys':
             from keys_overlay import setup
             print(json.dumps(setup(pair,args.overlay_source),indent=2))
-        elif args.action=='start':pair.start(args.variant, drop_reasoning_history=args.drop_reasoning_history, round_rows=args.round_rows)
+        elif args.action=='start':pair.start(args.variant, drop_reasoning_history=args.drop_reasoning_history, round_rows=args.round_rows, lora_overlay=args.lora_overlay)
         elif args.action=='switch':pair.switch(args.variant)
         elif args.action=='stop':pair.stop()
         elif args.action=='check-host':check_host(pair)
+        elif args.action=='cat-dump':pair.cat_dump(args.manifest, args.out_dir, cut_layer=args.cut_layer, pool=args.pool, weight_variant=args.variant, lora_overlay=args.lora_overlay, aio=args.aio)
 
 
 if __name__=='__main__':

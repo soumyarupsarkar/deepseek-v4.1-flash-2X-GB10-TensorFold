@@ -7,14 +7,16 @@ import os
 from pathlib import Path
 import pwd
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 import uuid
 
-from configuration import SOURCE, STATE, LABEL, ROLE, SUBDIRS, MODEL, fingerprint, profile, read, validate, launch_args, source_revision
+from configuration import SOURCE, STATE, LABEL, ROLE, SUBDIRS, MODEL, fingerprint, profile, read, validate, launch_args, cat_dump_args, source_revision
 
 
 def now():
@@ -361,7 +363,32 @@ class Pair:
                                 display=self.snapshot(host))
         return result
 
-    def start(self, weight_variant=None, *, drop_reasoning_history=False, round_rows=None):
+    def _stage_file(self, local_path, rel_name):
+        src = Path(local_path).resolve()
+        if not src.is_file():
+            raise FileNotFoundError(f'Missing file to stage: {src}')
+        digest = hashlib.sha256(src.read_bytes()).hexdigest()
+        staged = {}
+        for host in ('head', 'worker'):
+            dst = str(Path(self.config[host]['data_root']) / 'state' / rel_name)
+            self.run(host, ['mkdir', '-p', str(Path(dst).parent)], timeout=20)
+            if host == 'head':
+                shutil.copyfile(src, dst)
+            else:
+                subprocess.run(
+                    ['scp', '-q', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+                     '-o', 'UpdateHostKeys=no', str(src), self.config['worker']['ssh'] + ':' + dst],
+                    check=True, timeout=180,
+                )
+            got = self.run(host, ['python3', '-B', '-c',
+                                  'import hashlib,pathlib,sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())',
+                                  dst], timeout=60).stdout.strip()
+            if got != digest:
+                raise RuntimeError(f'{host}: staged file SHA-256 mismatch for {rel_name}')
+            staged[host] = dst
+        return staged, digest
+
+    def start(self, weight_variant=None, *, drop_reasoning_history=False, round_rows=None, lora_overlay=None):
         if not self.config['allow_temporary_drm']:
             raise ValueError('Set allow_temporary_drm=true after reviewing the display takeover and rollback')
         self.ownership()
@@ -393,6 +420,8 @@ class Pair:
             raise RuntimeError('Check both prepared caches with the selected native image before loading')
         if weight_variant == 'keys':
             verify_overlay(self,image)
+        staged_lora, lora_sha256 = (self._stage_file(lora_overlay, 'cat-lora/adapter.safetensors')
+                                    if lora_overlay is not None else ({'head': None, 'worker': None}, None))
         for host in ('head','worker'):
             self.roots(host); self.idle(host); verify(self,host,full=False)
             from native_assets import verify_kit
@@ -427,10 +456,15 @@ class Pair:
             for host in ('worker','head'):
                 args = launch_args(self.config,host,self.ownership(),image,rails[host],cards[host],
                                    prepared_readonly=prepared_readonly,weight_variant=weight_variant,
-                                   drop_reasoning_history=drop_reasoning_history, round_rows=round_rows)
+                                   drop_reasoning_history=drop_reasoning_history, round_rows=round_rows,
+                                   lora_overlay=staged_lora[host])
                 started[host] = self.docker(host,*args,timeout=90).stdout.strip()
-            atomic(self.state/'launch.json',dict(time=now(),config=self.config,profile=p,image=image,
-                                               variant=weight_variant,drop_reasoning_history=drop_reasoning_history,containers=started))
+            launch_rec = dict(time=now(),config=self.config,profile=p,image=image,
+                              variant=weight_variant,drop_reasoning_history=drop_reasoning_history,containers=started)
+            if lora_sha256 is not None:
+                launch_rec['lora_overlay'] = str(Path(lora_overlay).resolve())
+                launch_rec['lora_overlay_sha256'] = lora_sha256
+            atomic(self.state/'launch.json', launch_rec)
             deadline = time.monotonic()+3600
             while time.monotonic() < deadline:
                 for host in ('head','worker'):
@@ -450,12 +484,85 @@ class Pair:
                 time.sleep(5)
             else:
                 raise TimeoutError('Pair startup timed out')
-            atomic(self.state/'active.json',dict(time=now(),running=True,image=image,variant=weight_variant,containers=started))
+            active_rec = dict(time=now(),running=True,image=image,variant=weight_variant,containers=started)
+            if lora_sha256 is not None:
+                active_rec['lora_overlay'] = str(Path(lora_overlay).resolve())
+                active_rec['lora_overlay_sha256'] = lora_sha256
+            atomic(self.state/'active.json', active_rec)
             self.start_monitor()
             atomic(self.state/'variant.json',dict(time=now(),variant=weight_variant))
         except BaseException:
             self.stop()
             raise
+
+    def cat_dump(self, manifest_path, out_dir, *, cut_layer=24, pool=4096, weight_variant=None, lora_overlay=None, aio=True):
+        """Run TP2 tf-dsv41-cat-dump across both ranks to cache CATBIN01 boundary states."""
+        self.ownership()
+        build = read(self.state/'build.json')
+        if build['revision'] != source_revision():
+            raise RuntimeError('Source/profile differs from the selected image; rebuild and qualify it first')
+        if any(self.containers(h) for h in ('head','worker')):
+            raise RuntimeError('Stop the inference pair before running cat-dump')
+        from keys_overlay import selected, variant, verify as verify_overlay
+        weight_variant = selected(self) if weight_variant is None else variant(weight_variant)
+        image = build['id']
+        if weight_variant == 'keys':
+            verify_overlay(self, image)
+        out_local = Path(out_dir).resolve()
+        out_local.mkdir(parents=True, exist_ok=True)
+        rails = {}
+        for host in ('head', 'worker'):
+            self.roots(host); self.idle(host)
+            rails[host] = self.fabric(host)
+        staged_manifest, _ = self._stage_file(manifest_path, 'cat-dump/manifest.jsonl')
+        staged_lora, _ = (self._stage_file(lora_overlay, 'cat-dump/adapter.safetensors')
+                          if lora_overlay is not None else ({'head': None, 'worker': None}, None))
+        procs = {}
+        try:
+            for host in ('head', 'worker'):
+                dargs = ['sudo', '-n', 'docker'] + cat_dump_args(
+                    self.config, host, self.ownership(), image, rails[host],
+                    cut_layer=cut_layer, manifest_path=staged_manifest[host],
+                    out_dir=str(out_local) if host == 'head' else None,
+                    pool=pool, weight_variant=weight_variant,
+                    lora_overlay=staged_lora[host], aio=aio,
+                )
+                full = dargs if host == 'head' else [
+                    'ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+                    '-o', 'UpdateHostKeys=no', self.config['worker']['ssh'], shlex.join(dargs),
+                ]
+                procs[host] = subprocess.Popen(full, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            r1_tail = []
+            def _drain_worker():
+                if procs['worker'].stdout is None:
+                    return
+                for line in procs['worker'].stdout:
+                    r1_tail.append(line.rstrip('\n'))
+                    if len(r1_tail) > 50:
+                        del r1_tail[:-50]
+            t_w = threading.Thread(target=_drain_worker, daemon=True)
+            t_w.start()
+            assert procs['head'].stdout is not None
+            for line in procs['head'].stdout:
+                print('[r0] ' + line, end='', flush=True)
+            rc0 = procs['head'].wait()
+            t_w.join(timeout=30)
+            rc1 = procs['worker'].wait()
+            if rc0 != 0 or rc1 != 0:
+                for line in r1_tail[-15:]:
+                    print('[r1] ' + line, flush=True)
+                raise RuntimeError(f'cat-dump failed: head={rc0}, worker={rc1}')
+        finally:
+            for host, rank in (('worker', 1), ('head', 0)):
+                cname = self.config['name'] + '-' + self.ownership()[:8] + '-cat-r' + str(rank)
+                try:
+                    self.docker(host, 'rm', '-f', cname, timeout=30)
+                except Exception:
+                    pass
+                try:
+                    self.run(host, ['rm', '-rf', str(Path(self.config[host]['data_root']) / 'state/cat-dump')], timeout=20)
+                except Exception:
+                    pass
 
     def switch(self, weight_variant):
         """Restart the pair with another verified weight set; restore on failure.

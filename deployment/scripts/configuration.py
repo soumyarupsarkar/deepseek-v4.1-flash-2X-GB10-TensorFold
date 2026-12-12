@@ -163,8 +163,16 @@ def profile(weight_variant=None, *, round_rows=None):
     return value
 
 
+def _validate_bind_file(path_str, label):
+    p = PurePosixPath(str(path_str))
+    if (not p.is_absolute() or str(p) != str(path_str) or '..' in p.parts
+            or not re.fullmatch(r'/[A-Za-z0-9_./-]+', str(p))):
+        raise ValueError(f'{label}: expected a clean absolute POSIX file path')
+    return str(p)
+
+
 def launch_args(config, host, deployment_id, image, rails, drm_card='/dev/dri/card0', *, prepared_readonly=False,
-                weight_variant='stock', drop_reasoning_history=False, round_rows=None):
+                weight_variant='stock', drop_reasoning_history=False, round_rows=None, lora_overlay=None):
     """Pure command rendering; GID indices and DRM card come from host preflight."""
     validate(config)
     if not re.fullmatch(r'[0-9a-f-]{36}', deployment_id):
@@ -173,6 +181,7 @@ def launch_args(config, host, deployment_id, image, rails, drm_card='/dev/dri/ca
         raise ValueError('Expected one of the two ranks and its validated rails')
     if len({r['gid_index'] for r in rails}) != 1:
         raise ValueError('Both rails must have the same IPv4 RoCE-v2 GID index')
+    lora_file = _validate_bind_file(lora_overlay, 'lora_overlay') if lora_overlay is not None else None
     p = profile(weight_variant, round_rows=round_rows)
     rank = 0 if host == 'head' else 1
     node = config[host]
@@ -197,6 +206,8 @@ def launch_args(config, host, deployment_id, image, rails, drm_card='/dev/dri/ca
     env.update(p['environment'])
     if weight_variant == 'keys':
         env['TF_DS_WEIGHT_OVERLAY'] = '/weight-overlay'
+    if lora_file is not None:
+        env['TF_DS_LORA_OVERLAY'] = '/lora-overlay/adapter.safetensors'
     aliases = {'deepseek-v4.1-flash': p['context']}
     for stem in (MODEL, 'deepseek-v4.1-flash'):
         for suffix, tokens in (('262k',262144),('524k',524288),('614k',614400),('1m',1048576)):
@@ -216,6 +227,8 @@ def launch_args(config, host, deployment_id, image, rails, drm_card='/dev/dri/ca
         args += ['-v', str(root/sub)+':'+mount+(':ro' if ro else '')]
     if weight_variant == 'keys':
         args += ['-v',str(root/'overlays/keys-1017/prepared')+':/weight-overlay:ro']
+    if lora_file is not None:
+        args += ['-v', lora_file+':/lora-overlay/adapter.safetensors:ro']
     for key, value in sorted(env.items()):
         args += ['-e', key+'='+str(value)]
     if rank == 0:
@@ -235,4 +248,79 @@ def launch_args(config, host, deployment_id, image, rails, drm_card='/dev/dri/ca
                  '--graphs',p['environment']['TF_DS_GRAPHS'],'--side',p['environment']['TF_DS_HC_SIDE'],
                  '--prefetch',p['environment']['TF_DS_L2_PREFETCH'],'--aio',p['environment']['TF_DS_ENGRAM_AIO'],
                  '--rdma',env['TF_RDMA_DEVICES'],'--engram','/engram','--token-map','/cache/token-map.json']
+    return args
+
+
+def cat_dump_args(config, host, deployment_id, image, rails, *, cut_layer, manifest_path,
+                  out_dir=None, pool=4096, weight_variant='stock', lora_overlay=None, aio=True):
+    """Pure command rendering for TP2 tf-dsv41-cat-dump (CAT trunk activation caching)."""
+    validate(config)
+    if not re.fullmatch(r'[0-9a-f-]{36}', deployment_id):
+        raise ValueError('An installation UUID is required')
+    if host not in ('head', 'worker') or len(rails) != 2:
+        raise ValueError('Expected one of the two ranks and its validated rails')
+    if len({r['gid_index'] for r in rails}) != 1:
+        raise ValueError('Both rails must have the same IPv4 RoCE-v2 GID index')
+    if type(cut_layer) is not int or cut_layer not in (24, 28, 32, 36):
+        raise ValueError('cut_layer must be one of the post-kv_source index layers: 24, 28, 32, or 36')
+    if type(pool) is not int or pool <= 0:
+        raise ValueError('pool must be a positive integer')
+    manifest_file = _validate_bind_file(manifest_path, 'manifest_path')
+    out_path = _validate_bind_file(out_dir, 'out_dir') if out_dir is not None else None
+    lora_file = _validate_bind_file(lora_overlay, 'lora_overlay') if lora_overlay is not None else None
+    if host == 'head' and out_path is None:
+        raise ValueError('head rank requires out_dir')
+    p = profile(weight_variant)
+    rank = 0 if host == 'head' else 1
+    root = PurePosixPath(config[host]['data_root'])
+    env = {
+        'HF_HUB_OFFLINE': '1', 'TENSORFOLD_NO_UPDATE_CHECK': '1',
+        'OMP_NUM_THREADS': '4', 'PYTHONDONTWRITEBYTECODE': '1',
+        'NCCL_DEBUG': 'WARN', 'NCCL_IB_DISABLE': '0', 'NCCL_NET': 'IB',
+        'NCCL_IB_HCA': '=' + ','.join(r['hca'] for r in rails),
+        'NCCL_SOCKET_IFNAME': '=' + rails[0]['interface'],
+        'NCCL_IB_GID_INDEX': str(rails[0]['gid_index']),
+        'TF_RDMA_GID_INDEX': str(rails[0]['gid_index']),
+        'TF_RDMA_DEVICES': ','.join(r['hca'] for r in rails),
+        'TF_TP_WORLD': '2', 'TF_TP_MASTER': config['head']['rails'][0]['address'],
+        'TF_TP_PORT': str(config['master_port']),
+        'TF_DS_ENGRAM': '/engram',
+        'TF_DS_RANK_CACHE': '/prepared', 'TF_DS_RANK_CACHE_READERS': '16',
+        'TF_DS_TOKEN_MAP': '/cache/token-map.json',
+        'CUDA_CACHE_PATH': '/cache/nv/ComputeCache', 'XDG_CACHE_HOME': '/cache',
+        'TF_DS_FP8_WOA': str(p['environment'].get('TF_DS_FP8_WOA', '1')),
+        'TENSORFOLD_CUDA_KERNELS': '/kit/aot',
+        'TF_DS_KIT': '/kit',
+    }
+    if weight_variant == 'keys':
+        env['TF_DS_WEIGHT_OVERLAY'] = '/weight-overlay'
+    if lora_file is not None:
+        env['TF_DS_LORA_OVERLAY'] = '/lora-overlay/adapter.safetensors'
+    args = ['run', '--rm', '--init', '--name', config['name']+'-'+deployment_id[:8]+'-cat-r'+str(rank),
+            '--label', LABEL+'='+deployment_id, '--label', ROLE+'=cat-dump', '--restart', 'no',
+            '--gpus', 'all', '--network', 'host', '--ipc', 'private', '--shm-size', '2g',
+            '--device', '/dev/infiniband', '--ulimit', 'memlock=-1',
+            '--cap-add', 'IPC_LOCK', '--pids-limit', '4096']
+    for sub, mount, ro in [('model','/model',True), ('engram','/engram',True),
+                           ('vision-extra','/vision-extra',True), ('prepared','/prepared',True),
+                           ('native-kit','/kit',True),
+                           ('kernel-cache','/cache',False), ('state','/state',False)]:
+        args += ['-v', str(root/sub)+':'+mount+(':ro' if ro else '')]
+    if weight_variant == 'keys':
+        args += ['-v', str(root/'overlays/keys-1017/prepared')+':/weight-overlay:ro']
+    if lora_file is not None:
+        args += ['-v', lora_file+':/lora-overlay/adapter.safetensors:ro']
+    args += ['-v', manifest_file+':/cat/manifest.jsonl:ro']
+    if rank == 0:
+        args += ['-v', out_path+':/cat/out']
+    for key, value in sorted(env.items()):
+        args += ['-e', key+'='+str(value)]
+    args += ['--entrypoint', '/opt/tensorfold/bin/tf-dsv41-cat-dump', image,
+             '/model', '/prepared', str(rank), '2', config['head']['rails'][0]['address'],
+             str(config['master_port']), '/kit',
+             '--cut-layer', str(cut_layer), '--manifest', '/cat/manifest.jsonl',
+             '--pool', str(pool), '--engram', '/engram', '--token-map', '/cache/token-map.json',
+             '--aio', '1' if aio else '0', '--rdma', env['TF_RDMA_DEVICES']]
+    if rank == 0:
+        args += ['--out-dir', '/cat/out']
     return args
