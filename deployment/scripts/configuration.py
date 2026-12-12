@@ -124,8 +124,8 @@ def profile(weight_variant=None, *, round_rows=None):
     if weight_variant is None:
         selection = STATE/'variant.json'
         weight_variant = read(selection)['variant'] if selection.exists() else 'stock'
-    if weight_variant not in ('stock','keys'):
-        raise ValueError('Weight variant must be stock or keys')
+    if weight_variant not in ('stock','keys','keys-penance'):
+        raise ValueError('Weight variant must be stock, keys, or keys-penance')
     value = read(CONFIG / 'profile.json')
     if value['engine'] != 'native-zig':
         raise ValueError('This controller requires the native Zig profile')
@@ -156,10 +156,14 @@ def profile(weight_variant=None, *, round_rows=None):
     env['TF_DS_SHARED_ROUND_MS'] = ','.join(prices[:width])
     env['TF_DS_ROUND_ROWS'] = str(width)
     value['weight_variant'] = weight_variant
-    value['keys_overlay'] = weight_variant == 'keys'
+    value['keys_overlay'] = weight_variant in ('keys', 'keys-penance')
+    value['penance_overlay'] = weight_variant == 'keys-penance'
     if weight_variant == 'keys':
         value['name'] += '-keys'
         value['description'] = 'Stock Mia EAQ 1017 2.9 bpw with separately prepared matching Keys K5 wo_b replacements'
+    elif weight_variant == 'keys-penance':
+        value['name'] += '-keys-penance'
+        value['description'] = 'Stock Mia EAQ 1017 2.9 bpw with matching Keys K5 wo_b replacements and Penance BF16 CAT-LoRA overlay'
     return value
 
 
@@ -204,7 +208,7 @@ def launch_args(config, host, deployment_id, image, rails, drm_card='/dev/dri/ca
         'TF_CARVEOUT': '1', 'TF_DRM_CARD': drm_card,
     }
     env.update(p['environment'])
-    if weight_variant == 'keys':
+    if weight_variant in ('keys', 'keys-penance'):
         env['TF_DS_WEIGHT_OVERLAY'] = '/weight-overlay'
     if lora_file is not None:
         env['TF_DS_LORA_OVERLAY'] = '/lora-overlay/adapter.safetensors'
@@ -225,7 +229,7 @@ def launch_args(config, host, deployment_id, image, rails, drm_card='/dev/dri/ca
                            ('native-kit','/kit',True),
                            ('kernel-cache','/cache',False), ('state','/state',False)]:
         args += ['-v', str(root/sub)+':'+mount+(':ro' if ro else '')]
-    if weight_variant == 'keys':
+    if weight_variant in ('keys', 'keys-penance'):
         args += ['-v',str(root/'overlays/keys-1017/prepared')+':/weight-overlay:ro']
     if lora_file is not None:
         args += ['-v', lora_file+':/lora-overlay/adapter.safetensors:ro']
@@ -292,7 +296,7 @@ def cat_dump_args(config, host, deployment_id, image, rails, *, cut_layer, manif
         'TENSORFOLD_CUDA_KERNELS': '/kit/aot',
         'TF_DS_KIT': '/kit',
     }
-    if weight_variant == 'keys':
+    if weight_variant in ('keys', 'keys-penance'):
         env['TF_DS_WEIGHT_OVERLAY'] = '/weight-overlay'
     if lora_file is not None:
         env['TF_DS_LORA_OVERLAY'] = '/lora-overlay/adapter.safetensors'
@@ -306,7 +310,7 @@ def cat_dump_args(config, host, deployment_id, image, rails, *, cut_layer, manif
                            ('native-kit','/kit',True),
                            ('kernel-cache','/cache',False), ('state','/state',False)]:
         args += ['-v', str(root/sub)+':'+mount+(':ro' if ro else '')]
-    if weight_variant == 'keys':
+    if weight_variant in ('keys', 'keys-penance'):
         args += ['-v', str(root/'overlays/keys-1017/prepared')+':/weight-overlay:ro']
     if lora_file is not None:
         args += ['-v', lora_file+':/lora-overlay/adapter.safetensors:ro']

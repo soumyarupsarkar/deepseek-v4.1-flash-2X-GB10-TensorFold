@@ -18,6 +18,7 @@ import reuse
 import native_assets
 import native_prepare
 import keys_overlay
+import penance_overlay
 
 
 def git(*args):
@@ -58,7 +59,8 @@ def main():
         ast.parse(path.read_text(), filename=str(path.relative_to(ROOT)))
     for module, names in ((runtime, ('ROOTS', 'SNAPSHOT', 'FABRIC')), (assets, ('VERIFY',)),
                           (reuse, ('IMPORT', 'PREPARED')),
-                          (native_prepare, ('INVENTORY',)), (keys_overlay, ('ENSURE','VERIFY'))):
+                          (native_prepare, ('INVENTORY',)), (keys_overlay, ('ENSURE','VERIFY')),
+                          (penance_overlay, ('ENSURE', 'VERIFY'))):
         for name in names:
             ast.parse(getattr(module, name), filename=module.__name__ + '.' + name)
     cfg.validate(cfg.read(cfg.CONFIG / 'cluster.example.json'))
@@ -69,7 +71,8 @@ def main():
         failures.append('example plan incomplete')
     specs = cfg.read(cfg.CONFIG / 'assets.json')
     keys = keys_overlay.spec()
-    specs = dict(specs, optional_keys=keys)
+    penance = penance_overlay.spec()
+    specs = dict(specs, optional_keys=keys, optional_penance=penance)
     for spec in specs.values():
         if not re.fullmatch('[0-9a-f]{40}', spec['revision']):
             failures.append('asset revision is not immutable')

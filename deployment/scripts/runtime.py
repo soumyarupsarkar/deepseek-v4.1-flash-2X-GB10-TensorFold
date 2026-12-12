@@ -462,23 +462,30 @@ class Pair:
         if any(self.containers(h) for h in ('head','worker')):
             raise RuntimeError('Owned rank containers exist; stop the pair before another start')
         from keys_overlay import selected, variant, verify as verify_overlay
+        from penance_overlay import verify as verify_penance
         weight_variant = selected(self) if weight_variant is None else variant(weight_variant)
+        if weight_variant == 'keys-penance' and lora_overlay is not None:
+            raise ValueError('Cannot combine --variant keys-penance with --lora-overlay; use --variant keys --lora-overlay instead')
         p = profile(weight_variant, round_rows=round_rows); image = build['id']
         precompile = read(self.state/'precompile.json')
         if precompile['image'] != image or precompile['status'] != 'passed':
             raise RuntimeError('Precompile the selected image with model weights unloaded')
         rails, cards = {}, {}
         prepared_readonly = self._verify_native_caches(image)
-        if weight_variant == 'keys':
+        if weight_variant in ('keys', 'keys-penance'):
             verify_overlay(self,image)
+        if weight_variant == 'keys-penance':
+            staged_lora, lora_sha256 = verify_penance(self)
+        else:
+            staged_lora, lora_sha256 = ({'head': None, 'worker': None}, None)
         for host in ('head','worker'):
             if self.memory(host)['MemAvailable'] < 112*2**30:
                 raise RuntimeError(host+': need at least 112 GiB available before loading')
             rails[host] = self.fabric(host)
             code = "import socket,sys\nfor p in sys.argv[1:]:\n with socket.socket() as s:\n  s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(('0.0.0.0',int(p)));s.listen(1)\n"
             self.run(host,['python3','-B','-c',code,str(self.config['api']['port']),str(self.config['master_port'])],timeout=20)
-        staged_lora, lora_sha256 = (self._stage_file(lora_overlay, 'cat-lora/adapter.safetensors')
-                                    if lora_overlay is not None else ({'head': None, 'worker': None}, None))
+        if lora_overlay is not None:
+            staged_lora, lora_sha256 = self._stage_file(lora_overlay, 'cat-lora/adapter.safetensors')
         started = {}
         try:
             for host in ('head','worker'):
@@ -497,7 +504,8 @@ class Pair:
             launch_rec = dict(time=now(),config=self.config,profile=p,image=image,
                               variant=weight_variant,drop_reasoning_history=drop_reasoning_history,containers=started)
             if lora_sha256 is not None:
-                launch_rec['lora_overlay'] = str(Path(lora_overlay).resolve())
+                if lora_overlay is not None:
+                    launch_rec['lora_overlay'] = str(Path(lora_overlay).resolve())
                 launch_rec['lora_overlay_sha256'] = lora_sha256
             atomic(self.state/'launch.json', launch_rec)
             deadline = time.monotonic()+3600
@@ -521,7 +529,8 @@ class Pair:
                 raise TimeoutError('Pair startup timed out')
             active_rec = dict(time=now(),running=True,image=image,variant=weight_variant,containers=started)
             if lora_sha256 is not None:
-                active_rec['lora_overlay'] = str(Path(lora_overlay).resolve())
+                if lora_overlay is not None:
+                    active_rec['lora_overlay'] = str(Path(lora_overlay).resolve())
                 active_rec['lora_overlay_sha256'] = lora_sha256
             atomic(self.state/'active.json', active_rec)
             self.start_monitor()
@@ -539,7 +548,10 @@ class Pair:
         if any(self.containers(h) for h in ('head','worker')):
             raise RuntimeError('Stop the inference pair before running cat-dump')
         from keys_overlay import selected, variant, verify as verify_overlay
+        from penance_overlay import verify as verify_penance
         weight_variant = selected(self) if weight_variant is None else variant(weight_variant)
+        if weight_variant == 'keys-penance' and lora_overlay is not None:
+            raise ValueError('Cannot combine --variant keys-penance with --lora-overlay; use --variant keys --lora-overlay instead')
         image = build['id']
         # Validate command parameters before touching host files or starting any container.
         out_local = Path(out_dir).resolve()
@@ -550,12 +562,13 @@ class Pair:
             manifest_path=str(Path(self.config['head']['data_root']) / 'state/cat-dump/manifest.jsonl'),
             out_dir=str(out_local), pool=pool, weight_variant=weight_variant,
             lora_overlay=(str(Path(self.config['head']['data_root']) / 'state/cat-dump/adapter.safetensors')
-                          if lora_overlay is not None else None),
+                          if (lora_overlay is not None or weight_variant == 'keys-penance') else None),
             aio=aio,
         )
         self._verify_native_caches(image)
-        if weight_variant == 'keys':
+        if weight_variant in ('keys', 'keys-penance'):
             verify_overlay(self, image)
+        penance_lora = verify_penance(self)[0] if weight_variant == 'keys-penance' else None
         rails = {host: self.fabric(host) for host in ('head', 'worker')}
         out_local.mkdir(parents=True, exist_ok=True)
         staged_files = {'head': [], 'worker': []}
@@ -564,7 +577,9 @@ class Pair:
             staged_manifest, _ = self._stage_file(manifest_path, 'cat-dump/manifest.jsonl')
             for h in ('head', 'worker'):
                 staged_files[h].append(staged_manifest[h])
-            if lora_overlay is not None:
+            if penance_lora is not None:
+                staged_lora = penance_lora
+            elif lora_overlay is not None:
                 staged_lora, _ = self._stage_file(lora_overlay, 'cat-dump/adapter.safetensors')
                 for h in ('head', 'worker'):
                     staged_files[h].append(staged_lora[h])
@@ -646,13 +661,16 @@ class Pair:
         requests so an ordinary switch cannot silently cancel client work.
         """
         from keys_overlay import selected, variant, verify as verify_overlay
+        from penance_overlay import verify as verify_penance
         from engine_health import healthy, busy
         weight_variant = variant(weight_variant)
         build = read(self.state/'build.json')
         if build['revision'] != source_revision():
             raise RuntimeError('Switch requires the exact committed source of the built image')
-        if weight_variant == 'keys':
+        if weight_variant in ('keys', 'keys-penance'):
             verify_overlay(self,build['id'])
+        if weight_variant == 'keys-penance':
+            verify_penance(self)
         present = {host:self.containers(host) for host in ('head','worker')}
         was_running = any(present.values())
         previous = selected(self)
@@ -673,7 +691,7 @@ class Pair:
             if (not healthy(health) or busy(health) or round_rows not in (48, 64)
                     or health['native'].get('round_rows', 48) != round_rows
                     or health['native'].get('weight_overlay_entries',0)
-                    != (78 if previous=='keys' else 0)):
+                    != (78 if previous in ('keys', 'keys-penance') else 0)):
                 raise RuntimeError('Switch requires a healthy idle pair; finish requests or explicitly stop first')
             if previous == weight_variant:
                 return
@@ -683,7 +701,7 @@ class Pair:
             if was_running:
                 self.stop()
             start_kw = dict(drop_reasoning_history=drop_history, round_rows=round_rows)
-            if lora_overlay is not None:
+            if lora_overlay is not None and weight_variant != 'keys-penance':
                 start_kw['lora_overlay'] = lora_overlay
             self.start(weight_variant, **start_kw)
             record['status']='passed'
@@ -693,7 +711,7 @@ class Pair:
                 try:
                     self.stop()
                     rollback_kw = dict(drop_reasoning_history=drop_history, round_rows=round_rows)
-                    if lora_overlay is not None:
+                    if lora_overlay is not None and previous != 'keys-penance':
                         rollback_kw['lora_overlay'] = lora_overlay
                     self.start(previous, **rollback_kw)
                     record['status']='rolled-back'

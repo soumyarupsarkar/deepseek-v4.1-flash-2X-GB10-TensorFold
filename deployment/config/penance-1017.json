@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "name": "keys-penance",
+  "base_repo": "Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw",
+  "base_revision": "45ee5d0fd106c94a3d77f721e09cbb2f50e5a16b",
+  "keys_repo": "drowzeys/keys-DeepSeek-V4.1-Flash-1017-Abliterated",
+  "keys_revision": "de412d2249632903dace23399526e00a145aada5",
+  "repo": "soumyarupsarkar/DeepSeek-V4.1-Flash-1017-Keys-Penance",
+  "revision": "86bf9753de6c87f92176ef020419aacfab370b6c",
+  "files": [
+    {
+      "path": "final_lora.safetensors",
+      "size": 60830216,
+      "sha256": "f02bfc863bbab81c6dd8a2536c8f451f682f89422117cd0d6aa95dcc30b93de1"
+    }
+  ],
+  "layers": [
+    24,
+    39
+  ],
+  "lora_pairs": 64,
+  "rank": 32,
+  "alpha": 64,
+  "format": "catpt-dsv41-lora-v1",
+  "world": 2
+}

@@ -146,15 +146,24 @@ Both ranks restart and retained sessions are cleared. Plain `cluster start`
 remembers the last successful selection; a fresh installation defaults to
 stock. [Measurements, verification and rollback](deployment/KEYS-1017.md).
 
-### Optional runtime CAT-LoRA overlay & boundary dump
+### Optional Penance CAT-LoRA hardening & runtime overlays
 
-A `catpt-dsv41-lora-v1` BF16 LoRA adapter (such as [Penance](https://github.com/soumyarupsarkar/penance) trained via [`catpt`](https://github.com/soumyarupsarkar/catpt)) can be loaded at runtime on top of stock or Keys without modifying the immutable rank caches:
+To serve Keys with the pinned [Penance](https://github.com/soumyarupsarkar/penance) prompt-injection hardening CAT-LoRA (`59 MB` BF16 adapter trained with [`catpt`](https://github.com/soumyarupsarkar/catpt)), prepare it once after `setup-keys` and start the `keys-penance` variant:
 
 ```bash
-python3 -B cluster start --variant keys --lora-overlay "$HOME/models/DeepSeek-V4.1-Flash-1017-Keys-Penance/final_lora.safetensors"
+python3 -B cluster setup-penance
+python3 -B cluster start --variant keys-penance
 ```
 
-The controller stages and SHA-256 verifies the adapter on both hosts and mounts it read-only (`TF_DS_LORA_OVERLAY`). To dump `CATBIN01` trunk activations for offline CAT-LoRA post-training while the pair is stopped:
+Switch between verified variants (`stock`, `keys`, `keys-penance`) with `python3 -B cluster switch --variant <name>`; plain `cluster start` remembers the last successful selection.
+
+Any custom `catpt-dsv41-lora-v1` BF16 LoRA adapter can also be mounted at runtime on top of `stock` or `keys` without modifying the immutable rank caches:
+
+```bash
+python3 -B cluster start --variant keys --lora-overlay "$HOME/models/my-cat-lora/final_lora.safetensors"
+```
+
+To dump `CATBIN01` trunk activations for offline CAT-LoRA post-training while the pair is stopped:
 
 ```bash
 python3 -B cluster cat-dump --manifest dump_manifest.jsonl --out-dir boundary_cache_l24 --cut-layer 24 --variant keys

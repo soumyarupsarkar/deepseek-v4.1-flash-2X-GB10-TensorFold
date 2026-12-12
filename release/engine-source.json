@@ -65,6 +65,10 @@
       "sha256": "559010dd083d4df9480fe1eb1b2748f928572c3093e344b36ad92bd790b980d0"
     },
     {
+      "path": "deployment/config/penance-1017.json",
+      "sha256": "d9cdcc388af31e147c75821a5a39965b45c29ba5d8beb6c7bf2280276aa56cc2"
+    },
+    {
       "path": "deployment/config/profile.json",
       "sha256": "aa417df77f3daf83313fcb3c44847dc689d78e08a205521de93fe49eda8374c9"
     },
@@ -90,11 +94,11 @@
     },
     {
       "path": "deployment/scripts/cli.py",
-      "sha256": "a8d98958102f12cf1718955a06e5acdbec32cee57cefe013ed6c9732073f8d66"
+      "sha256": "e89d19852aa4dddfa9586f018e185eaa652e76cdd6aacd6c82b021261fb0ddfc"
     },
     {
       "path": "deployment/scripts/configuration.py",
-      "sha256": "85159bae69aa67cf2f1276dbd47d648d08c719a95e83c380ff6d8e40dc80a6e5"
+      "sha256": "67d8c7fa812eaec66ed899a7d870c5a1777bd41df8a29af27ad2b95b10881134"
     },
     {
       "path": "deployment/scripts/engine_health.py",
@@ -102,7 +106,7 @@
     },
     {
       "path": "deployment/scripts/keys_overlay.py",
-      "sha256": "9113da0a663ecbf9d38ae09142baad0c75401fb2ebb411ebf77c9e512b240241"
+      "sha256": "83c534a4adc8dbd3f6a2a4d254f1b43bd881995ff9a367fdc7899e4812a62bb3"
     },
     {
       "path": "deployment/scripts/memory_probe.py",
@@ -121,6 +125,10 @@
       "sha256": "0d3aa8c2490cdcb78824593b10bc64bfbd8fd4e762c9b1efd57d54f741c12ba8"
     },
     {
+      "path": "deployment/scripts/penance_overlay.py",
+      "sha256": "6e2fa689bfffe8a378b0ab9151e86cb63f49f0a8e5e07bb86787325619d6aa8a"
+    },
+    {
       "path": "deployment/scripts/prepare_token_map.py",
       "sha256": "e6c73a23f2de1873d208a94bcec29f6e8befd5e11e1289d9286ef8d4067d583d"
     },
@@ -134,7 +142,7 @@
     },
     {
       "path": "deployment/scripts/runtime.py",
-      "sha256": "ec70dd0196cf46f97c84b6fc37200b9a688aec407df0b517974e6967507850d2"
+      "sha256": "d365de2bac471fff2c8b957d4567b162d0bc3273acc9852f579efcf4b5431795"
     },
     {
       "path": "tests/publication/fixtures/checkpoint-1017-prompts.json",

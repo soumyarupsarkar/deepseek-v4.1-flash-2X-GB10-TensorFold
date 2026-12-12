@@ -187,6 +187,159 @@ class CatLoraOverlayTests(unittest.TestCase):
             self.assertEqual(calls[1][0], ('keys',))
             self.assertEqual(calls[1][1]['lora_overlay'], '/srv/adapters/penance.safetensors')
 
+    def test_keys_penance_profile_and_launch_args(self):
+        from configuration import profile
+        p = profile('keys-penance')
+        self.assertTrue(p['keys_overlay'])
+        self.assertTrue(p['penance_overlay'])
+        self.assertEqual(p['weight_variant'], 'keys-penance')
+
+        staged = '/srv/dsv41/head/overlays/penance-1017/source/final_lora.safetensors'
+        args = launch_args(CONFIG, 'head', DEP_ID, 'img:test', RAILS_HEAD,
+                           weight_variant='keys-penance', lora_overlay=staged)
+        self.assertIn('TF_DS_WEIGHT_OVERLAY=/weight-overlay', args)
+        self.assertIn('/srv/dsv41/head/overlays/keys-1017/prepared:/weight-overlay:ro', args)
+        self.assertIn('TF_DS_LORA_OVERLAY=/lora-overlay/adapter.safetensors', args)
+        self.assertIn(f'{staged}:/lora-overlay/adapter.safetensors:ro', args)
+
+    def test_start_rejects_keys_penance_with_explicit_lora_overlay(self):
+        with tempfile.TemporaryDirectory() as td:
+            state = Path(td) / 'state'
+            state.mkdir()
+            (state / 'build.json').write_text(json.dumps({'id': 'sha256:img', 'revision': 'rev1'}))
+            pair = Pair.__new__(Pair)
+            pair.config = CONFIG
+            pair.state = state
+            pair.ownership = mock.MagicMock(return_value=DEP_ID)
+            pair.containers = mock.MagicMock(return_value=[])
+            with mock.patch('runtime.source_revision', return_value='rev1'):
+                with self.assertRaises(ValueError):
+                    pair.start('keys-penance', lora_overlay='/tmp/custom.safetensors')
+
+    def test_switch_to_and_from_keys_penance(self):
+        with tempfile.TemporaryDirectory() as td:
+            state = Path(td) / 'state'
+            state.mkdir()
+            (state / 'build.json').write_text(json.dumps({'id': 'sha256:img', 'revision': 'rev1'}))
+            (state / 'launch.json').write_text(json.dumps({
+                'variant': 'keys',
+                'drop_reasoning_history': False,
+                'profile': {'environment': {'TF_DS_ROUND_ROWS': '64'}},
+                'containers': {'head': 'cid-h', 'worker': 'cid-w'},
+                'lora_overlay': '/srv/adapters/custom.safetensors',
+            }))
+            pair = Pair.__new__(Pair)
+            pair.config = CONFIG
+            pair.state = state
+            pair.containers = mock.MagicMock(side_effect=lambda h: [{
+                'Id': 'cid-h' if h == 'head' else 'cid-w',
+                'Image': 'sha256:img',
+                'State': {'Running': True},
+            }])
+            pair.get = mock.MagicMock(return_value={
+                'status': 'ok',
+                'ready': True,
+                'active_requests': 0,
+                'native': {'round_rows': 64, 'weight_overlay_entries': 78},
+            })
+            pair.stop = mock.MagicMock()
+
+            # Unverified penance must fail BEFORE stopping the running pair.
+            with mock.patch('runtime.source_revision', return_value='rev1'), \
+                 mock.patch('keys_overlay.verify', return_value={}), \
+                 mock.patch('penance_overlay.verify', side_effect=ValueError('Run setup-penance')):
+                with self.assertRaises(ValueError):
+                    pair.switch('keys-penance')
+            pair.stop.assert_not_called()
+
+            # Switching from keys+custom to keys-penance omits custom lora_overlay on target,
+            # but preserves custom lora_overlay if rolling back to keys.
+            calls = []
+            def _fail_first(*args, **kwargs):
+                calls.append((args, kwargs))
+                if len(calls) == 1:
+                    raise RuntimeError('boom')
+            pair.start = mock.MagicMock(side_effect=_fail_first)
+            with mock.patch('runtime.source_revision', return_value='rev1'), \
+                 mock.patch('keys_overlay.verify', return_value={}), \
+                 mock.patch('penance_overlay.verify', return_value=({'head': '/h', 'worker': '/w'}, 'abc')), \
+                 mock.patch('engine_health.healthy', return_value=True), \
+                 mock.patch('engine_health.busy', return_value=False):
+                with self.assertRaises(RuntimeError):
+                    pair.switch('keys-penance')
+            self.assertEqual(calls[0][0], ('keys-penance',))
+            self.assertNotIn('lora_overlay', calls[0][1])
+            self.assertEqual(calls[1][0], ('keys',))
+            self.assertEqual(calls[1][1]['lora_overlay'], '/srv/adapters/custom.safetensors')
+
+            # Switching away from keys-penance to keys succeeds without carrying lora_overlay.
+            (state / 'launch.json').write_text(json.dumps({
+                'variant': 'keys-penance',
+                'drop_reasoning_history': False,
+                'profile': {'environment': {'TF_DS_ROUND_ROWS': '64'}},
+                'containers': {'head': 'cid-h', 'worker': 'cid-w'},
+                'lora_overlay_sha256': 'abc',
+            }))
+            pair.start = mock.MagicMock()
+            with mock.patch('runtime.source_revision', return_value='rev1'), \
+                 mock.patch('keys_overlay.verify', return_value={}), \
+                 mock.patch('engine_health.healthy', return_value=True), \
+                 mock.patch('engine_health.busy', return_value=False):
+                pair.switch('keys')
+            pair.start.assert_called_once_with('keys', drop_reasoning_history=False, round_rows=64)
+
+    def test_penance_overlay_verify_script_validates_safetensors_layout(self):
+        import hashlib, struct, sys
+        import penance_overlay
+        pin = penance_overlay.spec()
+        # Build a minimal valid synthetic safetensors header matching pin structure (scale r=1 test)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src_dir = root / 'overlays/penance-1017/source'
+            src_dir.mkdir(parents=True)
+            test_pin = json.loads(json.dumps(pin))
+            test_pin['layers'] = [24, 24]
+            test_pin['lora_pairs'] = 4
+            test_pin['rank'] = 1
+            test_pin['alpha'] = 2
+            dims = {'wq_a': (5120, 1280), 'wq_b': (1280, 32768), 'wkv': (5120, 512), 'wo_b': (8192, 5120)}
+            hdr = {'__metadata__': {'format': 'catpt-dsv41-lora-v1', 'cut_layer': '24', 'lora_r': '1', 'lora_alpha': '2.0'}}
+            off = 0
+            for proj, (k, m) in dims.items():
+                for suffix, shape in (('lora_A', [1, k]), ('lora_B', [m, 1])):
+                    sz = shape[0] * shape[1] * 2
+                    hdr[f'layers.24.attn.{proj}.{suffix}'] = {'dtype': 'BF16', 'shape': shape, 'data_offsets': [off, off + sz]}
+                    off += sz
+            hb = json.dumps(hdr).encode()
+            payload = struct.pack('<Q', len(hb)) + hb + (b'\x00' * off)
+            f = src_dir / 'final_lora.safetensors'
+            f.write_bytes(payload)
+            test_pin['files'][0]['size'] = len(payload)
+            test_pin['files'][0]['sha256'] = hashlib.sha256(payload).hexdigest()
+
+            out = subprocess.run(
+                [sys.executable, '-B', '-c', penance_overlay.VERIFY],
+                input=json.dumps({'root': str(root), 'spec': test_pin, 'full': True, 'previous': None}),
+                text=True, capture_output=True, check=True,
+            )
+            verified = json.loads(out.stdout)
+            rel = 'overlays/penance-1017/source/final_lora.safetensors'
+            self.assertEqual(verified[rel]['sha256'], test_pin['files'][0]['sha256'])
+
+            # Fast fingerprint check passes with previous record, fails after modification.
+            subprocess.run(
+                [sys.executable, '-B', '-c', penance_overlay.VERIFY],
+                input=json.dumps({'root': str(root), 'spec': test_pin, 'full': False, 'previous': verified}),
+                text=True, capture_output=True, check=True,
+            )
+            f.write_bytes(payload + b'x')
+            bad = subprocess.run(
+                [sys.executable, '-B', '-c', penance_overlay.VERIFY],
+                input=json.dumps({'root': str(root), 'spec': test_pin, 'full': False, 'previous': verified}),
+                text=True, capture_output=True,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+
 
 if __name__ == '__main__':
     unittest.main()

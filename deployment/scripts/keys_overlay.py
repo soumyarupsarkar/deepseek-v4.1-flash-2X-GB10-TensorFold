@@ -25,8 +25,8 @@ def spec():
 
 
 def variant(value):
-    if value not in ('stock', 'keys'):
-        raise ValueError('Weight variant must be stock or keys')
+    if value not in ('stock', 'keys', 'keys-penance'):
+        raise ValueError('Weight variant must be stock, keys, or keys-penance')
     return value
 
 
