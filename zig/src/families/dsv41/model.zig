@@ -10,6 +10,7 @@ const cuda = @import("cuda");
 const Config = @import("config.zig").Config;
 const rank_cache = @import("rank_cache.zig");
 const weight_overlay = @import("weight_overlay.zig");
+const lora_overlay = @import("lora_overlay.zig");
 const weights = @import("weights.zig");
 const prompt = @import("prompt.zig");
 const prompt2d = @import("prompt2d.zig");
@@ -44,6 +45,7 @@ pub const Options = struct {
     model_dir: []const u8, // config.json
     cache_dir: []const u8, // the lane's per-rank weight file (TF_DS_RANK_CACHE)
     weight_overlay_dir: ?[]const u8 = null, // optional 1017 Keys prepared replacements; stock cache stays immutable
+    lora_overlay_path: ?[]const u8 = null, // optional runtime BF16 CAT-LoRA safetensors overlay (TF_DS_LORA_OVERLAY)
     kit_dir: []const u8, // a gate dir's layout: aot/, cubins/, rope-{plain,compressed}-{cos,sin}.f32, engram.json
     aot_dir: ?[]const u8 = null, // the recorded Triton set (aot.json and its cubins; null: kit_dir/aot)
     rank: u32,
@@ -87,6 +89,8 @@ pub const Model = struct {
     ix: rank_cache.Index,
     w: weights.Weights,
     weight_overlay_entries: u64,
+    lora: ?lora_overlay.Lora = null,
+    lora_overlay_pairs: u64 = 0,
     fan: prompt2d.Fan,
     comm: comm_mod.Comm,
     rdma_mod: ?cuda.Module = null, // the RDMA kernels (TP2's ring or world 4's rings)
@@ -177,6 +181,8 @@ pub const Model = struct {
         if (m.pool_cap == 0 or m.context_cap == 0 or m.context_cap > m.pool_cap) return error.BadPool;
         m.fill_slot = 0;
         m.fill_base = 0;
+        m.fill_seq = &.{};
+        m.ahead = null;
         m.prof = false;
         m.timer = null;
         m.ptimer = null;
@@ -196,6 +202,8 @@ pub const Model = struct {
         m.pgraphs = null;
         m.two = null;
         m.rdma_rings = null;
+        m.lora = null;
+        m.lora_overlay_pairs = 0;
         const d = ctx.d;
         m.cfg = try Config.read(a, io, o.model_dir);
         const c = &m.cfg;
@@ -228,6 +236,13 @@ pub const Model = struct {
         m.w = try weights.load(gpa, d, .{ .cache = source }, c.*, sp, o.drafts);
         m.weight_overlay_entries = if (overlay != null) weight_overlay.entry_count else 0;
         errdefer m.w.deinit();
+        if (o.lora_overlay_path) |lpath| {
+            if (lpath.len > 0) {
+                m.lora = try lora_overlay.Lora.open(gpa, io, d, c, o.rank, o.world, lpath, chunk_rows);
+                m.lora_overlay_pairs = m.lora.?.pair_count;
+            }
+        }
+        errdefer if (m.lora) |*lr| lr.deinit();
         if (o.drafts and m.w.dspark == null) return error.NoDrafter;
 
         // the ranks' link and NCCL (rank 0 takes the connections its ports have waiting; rank 1 connects)
@@ -305,7 +320,7 @@ pub const Model = struct {
                 m.two.?.rings = &m.rdma_rings.?;
             }
         }
-        m.eng = .{ .d = d, .s = m.stream, .t = .{ .set = &m.set, .stream = m.stream }, .blas = undefined, .comm = &m.comm, .pf = &m.pf, .lin = &m.lg, .ex = &m.exk, .ops = &m.ops, .exact = &m.ex, .c = c, .w = &m.w, .world = sp.world, .plain = rope, .compressed = rope_c, .ring = m.ring, .two = if (m.two) |*t| t else null };
+        m.eng = .{ .d = d, .s = m.stream, .t = .{ .set = &m.set, .stream = m.stream }, .blas = undefined, .comm = &m.comm, .pf = &m.pf, .lin = &m.lg, .ex = &m.exk, .ops = &m.ops, .exact = &m.ex, .c = c, .w = &m.w, .world = sp.world, .plain = rope, .compressed = rope_c, .ring = m.ring, .lora = if (m.lora) |*lr| lr else null, .two = if (m.two) |*t| t else null };
         m.eng.round_rows = o.round_rows;
         if (std.c.getenv("TF_DS_FP8_WOA")) |v| {
             const setting = std.mem.span(v);
@@ -421,6 +436,7 @@ pub const Model = struct {
         if (m.rdma_mod) |*x| x.unload();
         m.comm.deinit();
         m.fan.close();
+        if (m.lora) |*lr| lr.deinit();
         m.w.deinit();
         m.cache_file.close(m.io);
         m.ix.deinit();

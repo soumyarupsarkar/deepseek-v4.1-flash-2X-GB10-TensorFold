@@ -73,6 +73,28 @@ pub const Blas = struct {
         try b.check(b.api.cublasGemmEx(b.handle, .t, .n, @intCast(n), @intCast(rows), @intCast(k), &one, w, bf16_type, @intCast(k), x, bf16_type, @intCast(k), &zero, out, bf16_type, @intCast(n), 68, 99));
     }
 
+    /// CAT-LoRA additive residual into a BF16 output: y[rows, n] += scale * ((x[rows, k] @ a[r, k]^T) @ b_w[n, r]^T).
+    /// `tmp` is a scratch buffer of at least `rows * r` bf16 elements. Both GEMMs accumulate in fp32 and are
+    /// CUDA-graph captureable on the handle's stream.
+    pub fn loraAddBf16(b: *const Blas, x: u64, a: u64, b_w: u64, tmp: u64, y: u64, rows: usize, k: usize, r: usize, n: usize, scale: f32) Error!void {
+        const one: f32 = 1;
+        const zero: f32 = 0;
+        const bf16_type: c_int = 14; // CUDA_R_16BF
+        try b.check(b.api.cublasGemmEx(b.handle, .t, .n, @intCast(r), @intCast(rows), @intCast(k), &one, a, bf16_type, @intCast(k), x, bf16_type, @intCast(k), &zero, tmp, bf16_type, @intCast(r), 68, 99));
+        try b.check(b.api.cublasGemmEx(b.handle, .t, .n, @intCast(n), @intCast(rows), @intCast(r), &scale, b_w, bf16_type, @intCast(r), tmp, bf16_type, @intCast(r), &one, y, bf16_type, @intCast(n), 68, 99));
+    }
+
+    /// CAT-LoRA additive residual into an FP32 output (e.g. wo_b partial `pa`):
+    /// y_f32[rows, n] += scale * ((x_bf16[rows, k] @ a_bf16[r, k]^T) @ b_bf16[n, r]^T).
+    pub fn loraAddBf16ToF32(b: *const Blas, x: u64, a: u64, b_w: u64, tmp: u64, y: u64, rows: usize, k: usize, r: usize, n: usize, scale: f32) Error!void {
+        const one: f32 = 1;
+        const zero: f32 = 0;
+        const bf16_type: c_int = 14; // CUDA_R_16BF
+        const f32_type: c_int = 0; // CUDA_R_32F
+        try b.check(b.api.cublasGemmEx(b.handle, .t, .n, @intCast(r), @intCast(rows), @intCast(k), &one, a, bf16_type, @intCast(k), x, bf16_type, @intCast(k), &zero, tmp, bf16_type, @intCast(r), 68, 99));
+        try b.check(b.api.cublasGemmEx(b.handle, .t, .n, @intCast(n), @intCast(rows), @intCast(r), &scale, b_w, bf16_type, @intCast(r), tmp, bf16_type, @intCast(r), &one, y, f32_type, @intCast(n), 68, 99));
+    }
+
     /// torch.matmul of x [rows, k] fp32 (row-major) and w [n, k] fp32 transposed: out [rows, n] fp32, as torch issues
     /// it (column-major C^T = W x^T: transa T, transb N, m = n, n = rows, lda = ldb = k, ldc = n, alpha 1, beta 0).
     pub fn xwT(b: *const Blas, x: u64, w: u64, out: u64, rows: usize, k: usize, n: usize) Error!void {
