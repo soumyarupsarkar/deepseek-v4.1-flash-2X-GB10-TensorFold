@@ -340,6 +340,52 @@ class CatLoraOverlayTests(unittest.TestCase):
             )
             self.assertNotEqual(bad.returncode, 0)
 
+    def test_write_cat_dump_producer_records_provenance_and_rejects_duplicates(self):
+        import hashlib, struct
+        from runtime import write_cat_dump_producer
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            model_dir = root / 'model'
+            model_dir.mkdir()
+            (model_dir / 'config.json').write_text(json.dumps({'model_type': 'deepseek_v41'}))
+            (model_dir / 'chat_template.jinja').write_text('tpl')
+            hdr = b'{"w":{"dtype":"BF16","shape":[4],"data_offsets":[0,8]}}'
+            (model_dir / 'model.safetensors').write_bytes(struct.pack('<Q', len(hdr)) + hdr + b'\x01' * 8)
+
+            ov = root / 'keys.safetensors'
+            ov.write_bytes(b'overlay-bytes')
+            manifest = root / 'sequences.jsonl'
+            manifest.write_text('{"id":"s00000","ids":[1,2,3]}\n')
+
+            out = root / 'out'
+            out.mkdir()
+            (out / 's00000.catbin').write_bytes(b'CATBIN01-dummy')
+            (out / 's00000.logits.f32').write_bytes(b'\x00' * 16)
+
+            prod = write_cat_dump_producer(
+                out,
+                cut_layer=24,
+                model_dir=model_dir,
+                manifest_path=manifest,
+                overlay_file=ov,
+            )
+            self.assertEqual(prod['format'], 'catpt-dump-producer-v1')
+            self.assertEqual(prod['cut_layer'], 24)
+            self.assertEqual(prod['overlay_provenance']['sha256'], hashlib.sha256(b'overlay-bytes').hexdigest())
+            self.assertIn('weights_fingerprint', prod['checkpoint_provenance'])
+            self.assertEqual(prod['sample_files']['s00000']['file'], 's00000.catbin')
+            self.assertEqual(prod['sample_files']['s00000']['sha256'], hashlib.sha256(b'CATBIN01-dummy').hexdigest())
+            self.assertTrue((out / 'producer.json').is_file())
+
+            # Duplicate sample_id across root and samples/ must fail
+            (out / 'samples').mkdir()
+            (out / 'samples' / 's00000.catbin').write_bytes(b'CATBIN01-other')
+            with self.assertRaises(ValueError):
+                write_cat_dump_producer(
+                    out, cut_layer=24, model_dir=model_dir, manifest_path=manifest, overlay_file=ov
+                )
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -8,6 +8,7 @@ from pathlib import Path
 import pwd
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,124 @@ import urllib.request
 import uuid
 
 from configuration import SOURCE, STATE, LABEL, ROLE, SUBDIRS, MODEL, fingerprint, profile, read, validate, launch_args, cat_dump_args, source_revision
+
+
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with Path(path).open('rb') as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _portable_checkpoint_provenance(model_dir):
+    """Path-independent checkpoint fingerprint matching catpt/penance provenance schema."""
+    p = Path(model_dir)
+    if not p.is_dir():
+        return None
+    info = {}
+    cfg = p / 'config.json'
+    if cfg.is_file():
+        info['config_sha256'] = _sha256_file(cfg)
+    idx = p / 'model.safetensors.index.json'
+    if idx.is_file():
+        info['index_sha256'] = _sha256_file(idx)
+    tpl = p / 'chat_template.jinja'
+    compat_tpl = p / 'tokenizer-compat' / 'chat_template.jinja'
+    if tpl.is_file():
+        info['chat_template_sha256'] = _sha256_file(tpl)
+    elif compat_tpl.is_file():
+        info['chat_template_sha256'] = _sha256_file(compat_tpl)
+    else:
+        tok_cfg = p / 'tokenizer_config.json'
+        if tok_cfg.is_file():
+            try:
+                raw_tpl = json.loads(tok_cfg.read_text(encoding='utf-8')).get('chat_template')
+                if isinstance(raw_tpl, str) and raw_tpl:
+                    info['chat_template_sha256'] = hashlib.sha256(raw_tpl.encode('utf-8')).hexdigest()
+            except Exception:
+                pass
+    shards = sorted(p.glob('*.safetensors'))
+    if shards:
+        h = hashlib.sha256()
+        for sp in shards:
+            st = sp.stat()
+            h.update(f'{sp.name}:{st.st_size}:'.encode())
+            with sp.open('rb') as fh:
+                hdr_bytes = fh.read(8)
+                if len(hdr_bytes) < 8:
+                    continue
+                hdr_len = struct.unpack('<Q', hdr_bytes)[0]
+                h.update(hdr_bytes)
+                data_start = 8 + hdr_len
+                data_len = max(0, st.st_size - data_start)
+                if data_len <= 65536:
+                    fh.seek(data_start)
+                    h.update(fh.read(data_len))
+                else:
+                    step = (data_len - 4096) // 15
+                    for i in range(16):
+                        fh.seek(data_start + i * step)
+                        h.update(fh.read(4096))
+        info['weights_fingerprint'] = h.hexdigest()
+    return info
+
+
+def _file_provenance(path):
+    if not path:
+        return None
+    p = Path(path)
+    if not p.is_file():
+        raise FileNotFoundError(f'Overlay file not found: {p}')
+    return {'size': int(p.stat().st_size), 'sha256': _sha256_file(p)}
+
+
+def write_cat_dump_producer(
+    out_dir,
+    *,
+    cut_layer,
+    model_dir,
+    manifest_path,
+    overlay_file=None,
+    lora_overlay_file=None,
+    producer='dsv41-cluster-cat-dump',
+):
+    """Write catpt-dump-producer-v1 producer.json immediately after a CATBIN01 dump."""
+    out = Path(out_dir)
+    sample_files = {}
+    scan_dirs = [out] + ([out / 'samples'] if (out / 'samples').is_dir() else [])
+    for scan_dir in scan_dirs:
+        for p in sorted(scan_dir.glob('*.catbin')):
+            sid = p.stem
+            if sid in sample_files:
+                raise ValueError(f'Conflicting duplicate sample_id {sid!r} in {out}')
+            rel = p.relative_to(out).as_posix()
+            rec = {'file': rel, 'size': int(p.stat().st_size), 'sha256': _sha256_file(p)}
+            lp = p.with_suffix('.logits.f32')
+            if lp.is_file():
+                rec['logits_file'] = lp.relative_to(out).as_posix()
+                rec['logits_sha256'] = _sha256_file(lp)
+            sample_files[sid] = rec
+    payload = {
+        'format': 'catpt-dump-producer-v1',
+        'producer': producer,
+        'cut_layer': int(cut_layer),
+        'checkpoint_provenance': _portable_checkpoint_provenance(model_dir),
+        'overlay_provenance': _file_provenance(overlay_file),
+        'lora_overlay_provenance': _file_provenance(lora_overlay_file),
+        'manifest_sha256': _sha256_file(manifest_path),
+        'sample_files': sample_files,
+    }
+    dest = out / 'producer.json'
+    tmp = out / '.producer.json.tmp'
+    with tmp.open('w', encoding='utf-8') as fh:
+        json.dump(payload, fh, indent=2, sort_keys=True)
+        fh.write('\n')
+        fh.flush()
+        os.fsync(fh.fileno())
+    tmp.chmod(0o644)
+    tmp.replace(dest)
+    return payload
 
 
 def now():
@@ -640,6 +759,20 @@ class Pair:
                 for line in r1_tail[-15:]:
                     print('[r1] ' + line, flush=True)
                 raise RuntimeError(f'cat-dump failed: head={rc0}, worker={rc1}')
+            head_root = Path(self.config['head']['data_root'])
+            keys_source = None
+            if weight_variant in ('keys', 'keys-penance'):
+                from keys_overlay import spec as keys_spec, SOURCE as KEYS_SOURCE
+                keys_source = head_root / KEYS_SOURCE / keys_spec()['files'][0]['path']
+            lora_source = penance_lora['head'] if penance_lora is not None else lora_overlay
+            write_cat_dump_producer(
+                out_local,
+                cut_layer=cut_layer,
+                model_dir=head_root / 'model',
+                manifest_path=manifest_path,
+                overlay_file=keys_source,
+                lora_overlay_file=lora_source,
+            )
         finally:
             if launched:
                 for host in ('worker', 'head'):
